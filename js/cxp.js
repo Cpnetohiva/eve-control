@@ -4193,10 +4193,15 @@ function textoFechaRecibo(recibo) {
 }
 window.EVE_CXP.textoFechaRecibo = textoFechaRecibo;
 
+// Formato del recibo de pago FINAL desde el 01/12/2026 (window.EVE_ANTICIPOS.FECHA_FORMATO_NUEVO): primero DINERO ENTREGADO HOY,
+// luego Pago tickets y Quedó de anticipo, el bloque ANTICIPO DEL PROVEEDOR (traía antes, + anticipo de hoy, = pendiente por surtir),
+// el detalle de tickets y la firma. Los recibos anteriores y el recibo pendiente (preliminar) conservan el formato anterior.
+// El PDF se genera al vuelo desde recibos_pago: no hay PDF almacenado que regenerar.
 function generarPDFRecibo(recibo, final) {
   const firmado = !!recibo.firmaBase64;
   const esTransferenciaFinal = final === true && recibo.formaPago === 'transferencia';
   const esFinal = firmado || esTransferenciaFinal;
+  const formatoNuevo = esFinal && !!window.EVE_ANTICIPOS && window.EVE_ANTICIPOS.usaFormatoNuevo(recibo);
 
   const inicio = iniciarPDFConTitulo(esFinal ? 'RECIBO DE PAGO' : 'RECIBO PENDIENTE DE PAGO');
   const pdf = inicio.pdf;
@@ -4210,6 +4215,10 @@ function generarPDFRecibo(recibo, final) {
   const etiquetaFormaPago = recibo.formaPago === 'transferencia' ? 'Transferencia' : 'Efectivo';
   pdf.text(`Forma de pago: ${etiquetaFormaPago}`, 14, y);
   y += 10;
+
+  if (formatoNuevo) {
+    y = dibujarResumenDineroEntregadoPDF(pdf, recibo, y, anchoPagina);
+  }
 
   pdf.autoTable({
     startY: y,
@@ -4225,18 +4234,20 @@ function generarPDFRecibo(recibo, final) {
   });
   y = pdf.lastAutoTable.finalY + 10;
 
-  pdf.setFontSize(13);
-  pdf.setFont('helvetica', 'bold');
-  pdf.text(`TOTAL: ${window.formatearMoneda(recibo.totalPago)}`, 14, y);
-  // totalPago sigue siendo la suma de los tickets; el anticipo (excedente a saldo a favor) se muestra aparte.
-  const anticipo = Number(recibo.anticipo) || 0;
-  if (anticipo > 0.01) {
-    y += 7;
-    pdf.text(`Anticipo / saldo a favor: ${window.formatearMoneda(anticipo)}`, 14, y);
-    y += 7;
-    pdf.text(`Total entregado: ${window.formatearMoneda(Number(recibo.totalPago) + anticipo)}`, 14, y);
+  if (!formatoNuevo) {
+    pdf.setFontSize(13);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text(`TOTAL: ${window.formatearMoneda(recibo.totalPago)}`, 14, y);
+    // totalPago sigue siendo la suma de los tickets; el anticipo (excedente a saldo a favor) se muestra aparte.
+    const anticipo = Number(recibo.anticipo) || 0;
+    if (anticipo > 0.01) {
+      y += 7;
+      pdf.text(`Anticipo / saldo a favor: ${window.formatearMoneda(anticipo)}`, 14, y);
+      y += 7;
+      pdf.text(`Total entregado: ${window.formatearMoneda(Number(recibo.totalPago) + anticipo)}`, 14, y);
+    }
+    y += 12;
   }
-  y += 12;
 
   pdf.setFontSize(10);
   pdf.setFont('helvetica', 'normal');
@@ -4261,6 +4272,69 @@ function generarPDFRecibo(recibo, final) {
     ? `Recibo_Pago_${recibo.proveedor}_${recibo.fecha}.pdf`
     : `Recibo_Pendiente_${recibo.proveedor}_${recibo.fecha}.pdf`;
   pdf.save(nombreArchivo);
+}
+
+// Bloques DINERO ENTREGADO HOY y ANTICIPO DEL PROVEEDOR. Las cifras salen del motor común (window.EVE_ANTICIPOS.desgloseRecibo) con
+// el saldo a favor en memoria (window.EVE.proveedores). Sin acceso a ese saldo (rol sin lectura de CxP) no se inventa el anticipo
+// que traía: se indica que no está disponible. Devuelve la nueva y.
+function dibujarResumenDineroEntregadoPDF(pdf, recibo, y, anchoPagina) {
+  const hayProveedores = Array.isArray(window.EVE && window.EVE.proveedores);
+  const desglose = window.EVE_ANTICIPOS.desgloseRecibo(recibo, {
+    proveedores: hayProveedores ? window.EVE.proveedores : [],
+    pagos: (window.EVE && window.EVE.registrosPagos) || []
+  });
+  const moneda = (valor) => window.formatearMoneda(valor);
+  const ancho = anchoPagina - 28;
+
+  pdf.setDrawColor(COLOR_MARCA_PDF[0], COLOR_MARCA_PDF[1], COLOR_MARCA_PDF[2]);
+  pdf.setLineWidth(0.6);
+  pdf.rect(14, y, ancho, 22);
+  pdf.setFontSize(12);
+  pdf.setFont('helvetica', 'bold');
+  pdf.text('DINERO ENTREGADO HOY', 18, y + 8);
+  pdf.setFontSize(22);
+  pdf.text(moneda(desglose.dineroEntregado), anchoPagina - 18, y + 16, { align: 'right' });
+  y += 30;
+
+  pdf.setFontSize(11);
+  pdf.setFont('helvetica', 'normal');
+  const numTickets = desglose.numTickets;
+  pdf.text(`Pago tickets (${numTickets} ticket${numTickets === 1 ? '' : 's'})`, 18, y);
+  pdf.text(moneda(desglose.pagoTickets), anchoPagina - 18, y, { align: 'right' });
+  y += 6;
+  pdf.text('Quedó de anticipo', 18, y);
+  pdf.text(moneda(desglose.quedoAnticipo), anchoPagina - 18, y, { align: 'right' });
+  y += 12;
+
+  pdf.setFontSize(12);
+  pdf.setFont('helvetica', 'bold');
+  pdf.text('ANTICIPO DEL PROVEEDOR', 14, y);
+  y += 7;
+  pdf.setFontSize(11);
+  pdf.setFont('helvetica', 'normal');
+  if (!hayProveedores) {
+    pdf.text('Anticipo de hoy', 18, y);
+    pdf.text(moneda(desglose.quedoAnticipo), anchoPagina - 18, y, { align: 'right' });
+    y += 6;
+    pdf.setFont('helvetica', 'italic');
+    pdf.text('Saldo de anticipo no disponible: tu rol no puede leer el saldo a favor de proveedores.', 18, y);
+    pdf.setFont('helvetica', 'normal');
+    return y + 10;
+  }
+  pdf.text('Traía antes de este pago', 18, y);
+  pdf.text(moneda(desglose.anticipoAntes), anchoPagina - 18, y, { align: 'right' });
+  y += 6;
+  pdf.text('+ Anticipo de hoy', 18, y);
+  pdf.text(moneda(desglose.quedoAnticipo), anchoPagina - 18, y, { align: 'right' });
+  y += 2;
+  pdf.line(anchoPagina - 70, y, anchoPagina - 18, y);
+  y += 5;
+  pdf.setFont('helvetica', 'bold');
+  pdf.text('= Anticipo pendiente por surtir', 18, y);
+  pdf.text(moneda(desglose.anticipoDespues), anchoPagina - 18, y, { align: 'right' });
+  y += 10;
+  pdf.setFont('helvetica', 'normal');
+  return y;
 }
 
 function renderizarVistaActiva() {
