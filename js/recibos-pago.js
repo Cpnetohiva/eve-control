@@ -9,43 +9,89 @@ async function cargarRecibosPago() {
   return window.unificarProveedorEnRegistros(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
 }
 
-function construirFilaRecibo(recibo) {
-  const fila = document.createElement('tr');
+// Tipo de una fila de recibo del motor (EVE_ANTICIPOS): los tres conceptos ya vienen calculados ahí.
+function tipoFilaRecibosPago(fila) {
+  if (fila.revertido) return 'Revertido';
+  const base = fila.pagoTickets > 0 && fila.quedoAnticipo > 0 ? 'Pago + anticipo'
+    : (fila.quedoAnticipo > 0 ? 'Solo anticipo' : 'Pago de tickets');
+  return fila.origen === 'pago_sin_recibo' ? `${base} (pago general CxP)` : base;
+}
+
+const ESTILO_FILA_GRIS = 'color:#8a8f98;background:#f4f5f7';
+
+function crearCeldaRecibosPago(texto, derecha) {
+  const celda = document.createElement('td');
+  celda.textContent = texto;
+  if (derecha) celda.style.textAlign = 'right';
+  return celda;
+}
+
+function construirFilaRecibo(fila) {
+  const tr = document.createElement('tr');
+  tr.className = 'rpg-fila-recibo';
+  tr.dataset.id = fila.id;
   const celdaCheck = document.createElement('td');
-  const check = document.createElement('input');
-  check.type = 'checkbox';
-  check.className = 'rpg-check';
-  check.checked = rpgSeleccion.has(recibo.id);
-  check.setAttribute('aria-label', `Seleccionar recibo de ${recibo.proveedor}`);
-  check.addEventListener('change', () => {
-    if (check.checked) rpgSeleccion.add(recibo.id);
-    else rpgSeleccion.delete(recibo.id);
-    actualizarSeleccionRecibosPago();
-  });
-  celdaCheck.appendChild(check);
-  fila.appendChild(celdaCheck);
-  [recibo.proveedor, window.formatearMoneda(recibo.totalPago), window.formatearFecha(recibo.fecha), formatearFormaPago(recibo)]
-    .forEach((valor) => {
-      const celda = document.createElement('td');
-      celda.textContent = valor;
-      fila.appendChild(celda);
+  // Solo los recibos guardados en recibos_pago se seleccionan y tienen PDF; el pago general de CxP no tiene recibo propio.
+  if (fila.recibo) {
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'rpg-check';
+    check.checked = rpgSeleccion.has(fila.id);
+    check.setAttribute('aria-label', `Seleccionar recibo de ${fila.proveedor}`);
+    check.addEventListener('change', () => {
+      if (check.checked) rpgSeleccion.add(fila.id);
+      else rpgSeleccion.delete(fila.id);
+      actualizarSeleccionRecibosPago();
     });
+    celdaCheck.appendChild(check);
+  }
+  tr.appendChild(celdaCheck);
+  tr.appendChild(crearCeldaRecibosPago(window.formatearFecha(fila.fecha)));
+  tr.appendChild(crearCeldaRecibosPago(fila.proveedor));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.dineroEntregado), true));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.pagoTickets), true));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.quedoAnticipo), true));
+  tr.appendChild(crearCeldaRecibosPago(tipoFilaRecibosPago(fila)));
+  if (fila.revertido) tr.style.cssText = `${ESTILO_FILA_GRIS};text-decoration:line-through`;
 
   const celdaAccion = document.createElement('td');
-  const boton = document.createElement('button');
-  boton.className = 'btn-secondary';
-  boton.textContent = 'Descargar PDF';
-  boton.addEventListener('click', () => {
-    window.EVE_CXP.generarPDFRecibo(recibo, true);
-  });
-  celdaAccion.appendChild(boton);
-  fila.appendChild(celdaAccion);
-  return fila;
+  if (fila.recibo) {
+    const boton = document.createElement('button');
+    boton.className = 'btn-secondary';
+    boton.textContent = 'Descargar PDF';
+    boton.addEventListener('click', () => {
+      window.EVE_CXP.generarPDFRecibo(fila.recibo, true);
+    });
+    celdaAccion.appendChild(boton);
+  }
+  tr.appendChild(celdaAccion);
+  return tr;
+}
+
+// Aplicación de anticipo a un ticket: en gris, sin dinero nuevo (no suma a Dinero entregado).
+function construirFilaUsoAnticipo(uso) {
+  const tr = document.createElement('tr');
+  tr.className = 'rpg-fila-uso';
+  tr.style.cssText = ESTILO_FILA_GRIS;
+  tr.appendChild(crearCeldaRecibosPago(''));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearFecha(uso.fecha)));
+  tr.appendChild(crearCeldaRecibosPago(uso.proveedor));
+  tr.appendChild(crearCeldaRecibosPago('—', true));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(uso.monto), true));
+  tr.appendChild(crearCeldaRecibosPago('—', true));
+  tr.appendChild(crearCeldaRecibosPago(`Uso de anticipo (sin dinero nuevo)${uso.ticket ? ` · ticket ${uso.ticket}` : ''}`));
+  tr.appendChild(crearCeldaRecibosPago(''));
+  return tr;
 }
 
 let recibosPagoTodos = [];
+// Filas del motor (recibos guardados y pagos generales) del periodo y proveedor elegidos; usosAnticipoActuales, las aplicaciones.
 let recibosPagoActuales = [];
-let filtrosRecibosPago = { desde: '', hasta: '', proveedor: '' };
+let usosAnticipoActuales = [];
+let resultadoMotorRecibosPago = null;
+const PERIODO_DEFECTO_RECIBOS_PAGO = 'semana';
+const filtrosInicialesRecibosPago = () => ({ periodo: PERIODO_DEFECTO_RECIBOS_PAGO, desde: '', hasta: '', proveedor: '' });
+let filtrosRecibosPago = filtrosInicialesRecibosPago();
 let rpgTbodyActual = null;
 let rpgVacioActual = null;
 // ids de los recibos marcados; siempre es un subconjunto de recibosPagoActuales (se limpia al cambiar filtros).
@@ -55,11 +101,17 @@ const rpgSeleccion = new Set();
 // Todo se calcula en memoria sobre recibosPagoTodos / recibosPagoActuales: no hay lecturas nuevas a Firestore.
 
 function recibosSeleccionadosRecibosPago() {
-  return recibosPagoTodos.filter((recibo) => rpgSeleccion.has(recibo.id));
+  return recibosPagoActuales.filter((fila) => rpgSeleccion.has(fila.id));
+}
+
+// Dinero entregado de una fila del motor; para un recibo crudo (sin pasar por el motor) es totalPago + anticipo.
+function dineroEntregadoRecibosPago(fila) {
+  if (fila.dineroEntregado !== undefined) return Number(fila.dineroEntregado) || 0;
+  return (Number(fila.totalPago) || 0) + (Number(fila.anticipo) || 0);
 }
 
 function sumarCentavosRecibosPago(recibos) {
-  return recibos.reduce((suma, recibo) => suma + Math.round((Number(recibo.totalPago) || 0) * 100), 0) / 100;
+  return recibos.reduce((suma, recibo) => suma + Math.round(dineroEntregadoRecibosPago(recibo) * 100), 0) / 100;
 }
 
 function agruparRecibosPago(recibos, obtenerClave) {
@@ -68,7 +120,7 @@ function agruparRecibosPago(recibos, obtenerClave) {
     const clave = obtenerClave(recibo);
     const grupo = mapa.get(clave) || { etiqueta: clave, cantidad: 0, centavos: 0 };
     grupo.cantidad += 1;
-    grupo.centavos += Math.round((Number(recibo.totalPago) || 0) * 100);
+    grupo.centavos += Math.round(dineroEntregadoRecibosPago(recibo) * 100);
     mapa.set(clave, grupo);
   });
   return Array.from(mapa.values())
@@ -100,16 +152,17 @@ function actualizarSeleccionRecibosPago() {
   }
   const todos = document.getElementById('rpg-check-todos');
   if (todos) {
-    const visiblesMarcados = recibosPagoActuales.filter((recibo) => rpgSeleccion.has(recibo.id)).length;
-    todos.checked = recibosPagoActuales.length > 0 && visiblesMarcados === recibosPagoActuales.length;
-    todos.indeterminate = visiblesMarcados > 0 && visiblesMarcados < recibosPagoActuales.length;
+    const seleccionables = recibosPagoActuales.filter((fila) => fila.recibo);
+    const visiblesMarcados = seleccionables.filter((fila) => rpgSeleccion.has(fila.id)).length;
+    todos.checked = seleccionables.length > 0 && visiblesMarcados === seleccionables.length;
+    todos.indeterminate = visiblesMarcados > 0 && visiblesMarcados < seleccionables.length;
   }
 }
 
 function alternarTodosRecibosPago(marcar) {
-  recibosPagoActuales.forEach((recibo) => {
-    if (marcar) rpgSeleccion.add(recibo.id);
-    else rpgSeleccion.delete(recibo.id);
+  recibosPagoActuales.filter((fila) => fila.recibo).forEach((fila) => {
+    if (marcar) rpgSeleccion.add(fila.id);
+    else rpgSeleccion.delete(fila.id);
   });
   if (rpgTbodyActual) {
     rpgTbodyActual.querySelectorAll('input.rpg-check').forEach((check) => { check.checked = marcar; });
@@ -148,7 +201,7 @@ function construirTablaResumenRecibosPago(id, titulo, etiquetaPrimera, filas) {
   tabla.className = 'tabla-destaraje';
   const thead = document.createElement('thead');
   const filaHead = document.createElement('tr');
-  [etiquetaPrimera, 'Recibos', 'Total pagado'].forEach((texto, i) => {
+  [etiquetaPrimera, 'Recibos', 'Dinero entregado'].forEach((texto, i) => {
     const th = document.createElement('th');
     th.textContent = texto;
     if (i > 0) th.style.textAlign = 'right';
@@ -239,7 +292,7 @@ function escaparHtmlRecibosPago(texto) {
 
 function construirHtmlImpresionRecibosPago(resumen) {
   const filas = (grupos) => grupos.map((g) => `<tr><td>${escaparHtmlRecibosPago(g.etiqueta)}</td><td class="num">${g.cantidad}</td><td class="num">${escaparHtmlRecibosPago(window.formatearMoneda(g.total))}</td></tr>`).join('');
-  const tabla = (titulo, primera, grupos) => `<h2>${titulo}</h2><table><thead><tr><th>${primera}</th><th class="num">Recibos</th><th class="num">Total pagado</th></tr></thead><tbody>${filas(grupos)}</tbody></table>`;
+  const tabla = (titulo, primera, grupos) => `<h2>${titulo}</h2><table><thead><tr><th>${primera}</th><th class="num">Recibos</th><th class="num">Dinero entregado</th></tr></thead><tbody>${filas(grupos)}</tbody></table>`;
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Resumen de recibos de pago</title><style>
     body{font-family:Arial,Helvetica,sans-serif;color:#001D3D;margin:24px}
     h1{text-align:center;font-size:20px;margin:0 0 4px}
@@ -287,7 +340,7 @@ function descargarPDFResumenRecibosPago(resumen) {
   const cuerpo = (grupos) => grupos.map((g) => [g.etiqueta, String(g.cantidad), window.formatearMoneda(g.total)]);
   const estiloTabla = (primera, grupos) => ({
     startY: y,
-    head: [[primera, 'Recibos', 'Total pagado']],
+    head: [[primera, 'Recibos', 'Dinero entregado']],
     body: cuerpo(grupos),
     headStyles: { fillColor: window.EVE_CXP.COLOR_MARCA_PDF },
     columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } }
@@ -305,17 +358,62 @@ function descargarPDFResumenRecibosPago(resumen) {
   pdf.save(`recibos-pago-resumen_${sufijo}.pdf`);
 }
 
-// ===== Filtros (Fecha y Proveedor) =====
-// Se aplican en memoria sobre recibosPagoTodos (ya cargado por
-// cargarRecibosPago), sin ninguna consulta nueva.
+// ===== Periodo y Proveedor =====
+// Se calculan en memoria con el motor común (window.EVE_ANTICIPOS) sobre recibosPagoTodos (ya cargado por cargarRecibosPago), los
+// pagos y el saldo a favor de proveedores que ya están en window.EVE: sin ninguna consulta nueva. La semana es de lunes a domingo.
 
-function aplicarFiltrosRecibosPago(recibos, filtros) {
-  return recibos.filter((recibo) => {
-    if (filtros.desde && recibo.fecha < filtros.desde) return false;
-    if (filtros.hasta && recibo.fecha > filtros.hasta) return false;
-    if (filtros.proveedor && recibo.proveedor !== filtros.proveedor) return false;
-    return true;
+const PERIODOS_RECIBOS_PAGO = [
+  { valor: 'semana', etiqueta: 'Esta semana' },
+  { valor: 'semana_pasada', etiqueta: 'Semana pasada' },
+  { valor: 'mes', etiqueta: 'Este mes' },
+  { valor: 'mes_pasado', etiqueta: 'Mes pasado' },
+  { valor: 'personalizado', etiqueta: 'Personalizado' }
+];
+
+function sumarDiasRecibosPago(fechaISO, dias) {
+  const fecha = new Date(`${fechaISO}T12:00:00Z`);
+  fecha.setUTCDate(fecha.getUTCDate() + dias);
+  return fecha.toISOString().slice(0, 10);
+}
+
+function rangoMesRecibosPago(anio, mes) {
+  const inicio = new Date(Date.UTC(anio, mes, 1));
+  const fin = new Date(Date.UTC(anio, mes + 1, 0));
+  return { desde: inicio.toISOString().slice(0, 10), hasta: fin.toISOString().slice(0, 10) };
+}
+
+// { desde, hasta } (AAAA-MM-DD; vacíos = sin límite) del periodo elegido, con hoy en zona de México.
+function rangoPeriodoRecibosPago(filtros, hoy) {
+  const fechaHoy = hoy || window.obtenerFechaMexico();
+  const [anio, mes] = fechaHoy.split('-').map(Number);
+  switch (filtros.periodo) {
+    case 'semana': { const r = window.obtenerRangoSemana(fechaHoy); return { desde: r.inicio, hasta: r.fin }; }
+    case 'semana_pasada': { const r = window.obtenerRangoSemana(sumarDiasRecibosPago(fechaHoy, -7)); return { desde: r.inicio, hasta: r.fin }; }
+    case 'mes': return rangoMesRecibosPago(anio, mes - 1);
+    case 'mes_pasado': return rangoMesRecibosPago(anio, mes - 2);
+    default: return { desde: filtros.desde || '', hasta: filtros.hasta || '' };
+  }
+}
+
+function calcularFilasRecibosPago(recibos, filtros) {
+  const rango = rangoPeriodoRecibosPago(filtros);
+  const eve = window.EVE || {};
+  const resultado = window.EVE_ANTICIPOS.calcularAnticiposProveedor({
+    recibos,
+    pagos: eve.registrosPagos || [],
+    proveedores: eve.proveedores || [],
+    proveedor: filtros.proveedor,
+    desde: rango.desde,
+    hasta: rango.hasta
   });
+  // Más reciente primero, como la lista anterior.
+  const recientePrimero = (a, b) => (a.fecha === b.fecha ? String(b.timestamp || '').localeCompare(String(a.timestamp || '')) : (a.fecha < b.fecha ? 1 : -1));
+  return {
+    rango,
+    resultado,
+    recibos: resultado.recibos.slice().sort(recientePrimero),
+    usos: resultado.aplicaciones.slice().sort(recientePrimero)
+  };
 }
 
 function llenarSelectProveedoresRecibos(recibos) {
@@ -343,36 +441,52 @@ function actualizarContadorRecibosPago(cantidad) {
 }
 
 function renderizarListaFiltradaRecibosPago() {
-  recibosPagoActuales = aplicarFiltrosRecibosPago(recibosPagoTodos, filtrosRecibosPago);
+  const calculo = calcularFilasRecibosPago(recibosPagoTodos, filtrosRecibosPago);
+  resultadoMotorRecibosPago = calculo;
+  recibosPagoActuales = calculo.recibos;
+  usosAnticipoActuales = calculo.usos;
   rpgSeleccion.clear();
   actualizarContadorRecibosPago(recibosPagoActuales.length);
   actualizarVisibilidadBotonCapturaRecibosPago();
   if (rpgTbodyActual && rpgVacioActual) {
-    llenarTablaRecibosPago(rpgTbodyActual, rpgVacioActual, recibosPagoActuales);
+    llenarTablaRecibosPago(rpgTbodyActual, rpgVacioActual, recibosPagoActuales, usosAnticipoActuales);
   }
   actualizarSeleccionRecibosPago();
 }
 
+function mostrarCamposPersonalizadoRecibosPago() {
+  const personalizado = filtrosRecibosPago.periodo === 'personalizado';
+  ['rpg-campo-desde', 'rpg-campo-hasta'].forEach((id) => {
+    const campo = document.getElementById(id);
+    if (campo) campo.style.display = personalizado ? '' : 'none';
+  });
+}
+
 function actualizarFiltrosRecibosPago() {
+  const periodo = document.getElementById('rpg-periodo').value;
   const desde = document.getElementById('rpg-filtro-desde').value;
   const hasta = document.getElementById('rpg-filtro-hasta').value;
-  if (desde && hasta && desde > hasta) {
+  if (periodo === 'personalizado' && desde && hasta && desde > hasta) {
     window.showError('"Desde" debe ser menor o igual a "Hasta"');
     return;
   }
   filtrosRecibosPago = {
+    periodo,
     desde,
     hasta,
     proveedor: document.getElementById('rpg-filtro-proveedor').value
   };
+  mostrarCamposPersonalizadoRecibosPago();
   renderizarListaFiltradaRecibosPago();
 }
 
 function limpiarFiltrosRecibosPago() {
-  filtrosRecibosPago = { desde: '', hasta: '', proveedor: '' };
+  filtrosRecibosPago = filtrosInicialesRecibosPago();
+  document.getElementById('rpg-periodo').value = PERIODO_DEFECTO_RECIBOS_PAGO;
   document.getElementById('rpg-filtro-desde').value = '';
   document.getElementById('rpg-filtro-hasta').value = '';
   document.getElementById('rpg-filtro-proveedor').value = '';
+  mostrarCamposPersonalizadoRecibosPago();
   renderizarListaFiltradaRecibosPago();
 }
 
@@ -381,7 +495,23 @@ function crearBarraFiltrosRecibosPago() {
   div.id = 'rpg-filtros';
   div.className = 'card destaraje-filtros';
 
+  const campoPeriodo = document.createElement('label');
+  campoPeriodo.className = 'filtro-campo';
+  campoPeriodo.innerHTML = '<span>Periodo</span>';
+  const selectPeriodo = document.createElement('select');
+  selectPeriodo.id = 'rpg-periodo';
+  PERIODOS_RECIBOS_PAGO.forEach((p) => {
+    const opcion = document.createElement('option');
+    opcion.value = p.valor;
+    opcion.textContent = p.etiqueta;
+    selectPeriodo.appendChild(opcion);
+  });
+  selectPeriodo.value = PERIODO_DEFECTO_RECIBOS_PAGO;
+  campoPeriodo.appendChild(selectPeriodo);
+
   const campoDesde = document.createElement('label');
+  campoDesde.id = 'rpg-campo-desde';
+  campoDesde.style.display = 'none';
   campoDesde.className = 'filtro-campo';
   campoDesde.innerHTML = '<span>Desde</span>';
   const inputDesde = document.createElement('input');
@@ -390,6 +520,8 @@ function crearBarraFiltrosRecibosPago() {
   campoDesde.appendChild(inputDesde);
 
   const campoHasta = document.createElement('label');
+  campoHasta.id = 'rpg-campo-hasta';
+  campoHasta.style.display = 'none';
   campoHasta.className = 'filtro-campo';
   campoHasta.innerHTML = '<span>Hasta</span>';
   const inputHasta = document.createElement('input');
@@ -416,7 +548,9 @@ function crearBarraFiltrosRecibosPago() {
 
   [inputDesde, inputHasta].forEach((input) => input.addEventListener('change', actualizarFiltrosRecibosPago));
   selectProveedor.addEventListener('change', actualizarFiltrosRecibosPago);
+  selectPeriodo.addEventListener('change', actualizarFiltrosRecibosPago);
 
+  div.appendChild(campoPeriodo);
   div.appendChild(campoDesde);
   div.appendChild(campoHasta);
   div.appendChild(campoProveedor);
@@ -425,14 +559,41 @@ function crearBarraFiltrosRecibosPago() {
   return div;
 }
 
-function llenarTablaRecibosPago(tbody, vacio, recibos) {
+// Recibos y usos de anticipo intercalados por fecha (más reciente primero); a igual fecha, primero los recibos.
+function llenarTablaRecibosPago(tbody, vacio, recibos, usos) {
   tbody.innerHTML = '';
-  if (recibos.length === 0) {
+  const lista = [
+    ...recibos.map((fila) => ({ tipo: 'recibo', fecha: fila.fecha, fila })),
+    ...(usos || []).map((fila) => ({ tipo: 'uso', fecha: fila.fecha, fila }))
+  ].sort((a, b) => (a.fecha === b.fecha ? (a.tipo === b.tipo ? 0 : (a.tipo === 'recibo' ? -1 : 1)) : (a.fecha < b.fecha ? 1 : -1)));
+  llenarTotalesRecibosPago();
+  if (lista.length === 0) {
     vacio.style.display = '';
     return;
   }
   vacio.style.display = 'none';
-  recibos.forEach((recibo) => tbody.appendChild(construirFilaRecibo(recibo)));
+  lista.forEach((item) => tbody.appendChild(item.tipo === 'recibo' ? construirFilaRecibo(item.fila) : construirFilaUsoAnticipo(item.fila)));
+}
+
+// Fila de totales del periodo (en el pie de la tabla): Dinero entregado = Pago tickets + Quedó de anticipo; el uso de anticipo va
+// aparte porque no es dinero nuevo. Los recibos revertidos no suman (los totales salen del motor).
+function llenarTotalesRecibosPago() {
+  const pie = document.getElementById('rpg-totales');
+  if (!pie || !resultadoMotorRecibosPago) return;
+  const totales = resultadoMotorRecibosPago.resultado.totales;
+  pie.innerHTML = '';
+  const tr = document.createElement('tr');
+  tr.id = 'rpg-fila-totales';
+  tr.style.fontWeight = 'bold';
+  tr.appendChild(crearCeldaRecibosPago(''));
+  tr.appendChild(crearCeldaRecibosPago('Totales del periodo'));
+  tr.appendChild(crearCeldaRecibosPago(''));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.dineroEntregado), true));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.pagoTickets), true));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.quedoAnticipo), true));
+  tr.appendChild(crearCeldaRecibosPago(`Uso de anticipo (sin dinero nuevo): ${window.formatearMoneda(totales.usoAnticipo)}`));
+  tr.appendChild(crearCeldaRecibosPago(''));
+  pie.appendChild(tr);
 }
 
 async function renderizarTablaRecibosPago(tbody, vacio) {
@@ -462,8 +623,9 @@ function construirEtiquetaDiaORangoRecibosPago(desde, hasta) {
 
 function construirPeriodoCapturaRecibosPago(filtros) {
   const partes = [];
-  if (filtros.desde || filtros.hasta) {
-    partes.push(construirEtiquetaDiaORangoRecibosPago(filtros.desde, filtros.hasta));
+  const rango = rangoPeriodoRecibosPago(filtros);
+  if (rango.desde || rango.hasta) {
+    partes.push(construirEtiquetaDiaORangoRecibosPago(rango.desde, rango.hasta));
   }
   if (filtros.proveedor) {
     partes.push(`Proveedor: ${filtros.proveedor}`);
@@ -472,19 +634,18 @@ function construirPeriodoCapturaRecibosPago(filtros) {
 }
 
 const COLUMNAS_CAPTURA_RECIBOS_PAGO = [
-  { clave: 'fecha', etiqueta: 'Fecha', ancho: '20%', truncar: true, formato: (valor) => window.formatearFecha(valor) },
-  { clave: 'proveedor', etiqueta: 'Proveedor', ancho: '38%', truncar: false },
-  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '20%', truncar: true, formato: (valor, fila) => formatearFormaPago(fila) },
-  {
-    clave: 'totalPago', etiqueta: 'Monto', ancho: '22%', alineacion: 'right', truncar: true,
-    formato: (valor) => window.formatearMoneda(valor)
-  }
+  { clave: 'fecha', etiqueta: 'Fecha', ancho: '10%', truncar: true, formato: (valor) => window.formatearFecha(valor) },
+  { clave: 'proveedor', etiqueta: 'Proveedor', ancho: '24%', truncar: false },
+  { clave: 'dineroEntregado', etiqueta: 'Dinero entregado', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
+  { clave: 'pagoTickets', etiqueta: 'Pago tickets', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
+  { clave: 'quedoAnticipo', etiqueta: 'Quedó de anticipo', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
+  { clave: 'tipo', etiqueta: 'Tipo', ancho: '14%', truncar: false, formato: (valor, fila) => tipoFilaRecibosPago(fila) }
 ];
 
 function construirResumenProveedorCapturaRecibosPago(recibos) {
   const mapa = new Map();
   recibos.forEach((recibo) => {
-    mapa.set(recibo.proveedor, (mapa.get(recibo.proveedor) || 0) + (Number(recibo.totalPago) || 0));
+    mapa.set(recibo.proveedor, (mapa.get(recibo.proveedor) || 0) + dineroEntregadoRecibosPago(recibo));
   });
   return Array.from(mapa.entries())
     .sort((a, b) => b[1] - a[1])
@@ -495,7 +656,7 @@ function construirResumenFormaPagoCapturaRecibosPago(recibos) {
   const mapa = new Map();
   recibos.forEach((recibo) => {
     const etiqueta = formatearFormaPago(recibo);
-    mapa.set(etiqueta, (mapa.get(etiqueta) || 0) + (Number(recibo.totalPago) || 0));
+    mapa.set(etiqueta, (mapa.get(etiqueta) || 0) + dineroEntregadoRecibosPago(recibo));
   });
   return Array.from(mapa.entries())
     .sort((a, b) => b[1] - a[1])
@@ -503,9 +664,9 @@ function construirResumenFormaPagoCapturaRecibosPago(recibos) {
 }
 
 function abrirVistaCapturaRecibosPago() {
-  const recibos = recibosPagoActuales;
+  const recibos = recibosPagoActuales.filter((fila) => !fila.revertido);
   const hayRecibos = recibos.length > 0;
-  const totalGeneral = recibos.reduce((suma, r) => suma + (Number(r.totalPago) || 0), 0);
+  const totalGeneral = resultadoMotorRecibosPago ? resultadoMotorRecibosPago.resultado.totales.dineroEntregado : 0;
   const sinTabla = recibos.length > 60;
 
   window.VistaCaptura.abrir({
@@ -513,7 +674,7 @@ function abrirVistaCapturaRecibosPago() {
     periodo: construirPeriodoCapturaRecibosPago(filtrosRecibosPago),
     kpis: hayRecibos ? [
       { label: 'Recibos', valor: recibos.length.toLocaleString('es-MX') },
-      { label: 'Total', valor: window.formatearMoneda(totalGeneral) }
+      { label: 'Dinero entregado', valor: window.formatearMoneda(totalGeneral) }
     ] : undefined,
     resumenSecciones: hayRecibos ? [
       { titulo: 'Total por proveedor', filas: construirResumenProveedorCapturaRecibosPago(recibos), etiquetaLabel: 'Proveedor', etiquetaValor: 'Total' },
@@ -534,19 +695,20 @@ function actualizarVisibilidadBotonCapturaRecibosPago() {
 }
 
 function renderRecibosPago(container) {
-  filtrosRecibosPago = { desde: '', hasta: '', proveedor: '' };
+  filtrosRecibosPago = filtrosInicialesRecibosPago();
   rpgSeleccion.clear();
   cerrarResumenSeleccionRecibosPago();
   const wrapper = document.createElement('div');
   wrapper.className = 'card destaraje-tabla-wrapper';
   wrapper.innerHTML = `
     <h3>Recibos de Pago</h3>
-    <p id="rpg-vacio" style="display:none">Sin recibos de pago registrados</p>
+    <p id="rpg-vacio" style="display:none">Sin recibos de pago en este periodo</p>
     <table class="tabla-destaraje">
       <thead>
-        <tr><th><input type="checkbox" id="rpg-check-todos" aria-label="Seleccionar todos los recibos visibles"></th><th data-tipo="texto">Proveedor</th><th data-tipo="moneda">Monto</th><th data-tipo="fecha">Fecha</th><th data-tipo="texto">Forma de pago</th><th></th></tr>
+        <tr><th><input type="checkbox" id="rpg-check-todos" aria-label="Seleccionar todos los recibos visibles"></th><th data-tipo="fecha">Fecha</th><th data-tipo="texto">Proveedor</th><th data-tipo="moneda">Dinero entregado</th><th data-tipo="moneda">Pago tickets</th><th data-tipo="moneda">Quedó de anticipo</th><th data-tipo="texto">Tipo</th><th></th></tr>
       </thead>
       <tbody id="rpg-tabla"></tbody>
+      <tfoot id="rpg-totales"></tfoot>
     </table>
   `;
   wrapper.insertBefore(crearBarraFiltrosRecibosPago(), wrapper.querySelector('table'));
@@ -568,6 +730,6 @@ function renderRecibosPago(container) {
 }
 
 window.EVE_MODULES.recibosPago = { render: renderRecibosPago };
-window.EVE_RECIBOS_PAGO = { construirResumenSeleccionRecibosPago };
+window.EVE_RECIBOS_PAGO = { construirResumenSeleccionRecibosPago, rangoPeriodoRecibosPago, tipoFilaRecibosPago };
 
 })();

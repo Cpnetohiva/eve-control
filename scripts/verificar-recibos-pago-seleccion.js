@@ -15,7 +15,7 @@ const RAIZ = path.join(__dirname, '..');
 const CACHE_LIBS = path.join(os.tmpdir(), 'eve-pdf-libs');
 const LIBS_PDF = ['jspdf.umd.min.js', 'jspdf.plugin.autotable.min.js'].map((n) => path.join(CACHE_LIBS, n));
 const hayLibsPdf = LIBS_PDF.every((p) => fs.existsSync(p) && fs.statSync(p).size > 1000);
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/recibos-pago.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/recibos-pago.js'];
 
 const RECIBOS = [
   { id: 'a', proveedor: 'ALFA', totalPago: 1000, fecha: '2026-10-01', formaPago: 'efectivo' },
@@ -68,6 +68,9 @@ async function nuevaPagina(browser, conPdf) {
     };
     window.render();
   }, RECIBOS);
+  // El periodo por defecto es Esta semana; estos recibos son de octubre: se pasa a Personalizado sin fechas (todo el historial).
+  await page.waitForSelector('#rpg-periodo');
+  await page.selectOption('#rpg-periodo', 'personalizado');
   await page.waitForSelector('#rpg-tabla tr');
   page.erroresPagina = errores;
   return page;
@@ -86,16 +89,16 @@ caso('cada fila tiene checkbox y el encabezado tiene "seleccionar todos"; sin se
 
 caso('la barra muestra contador y total de lo seleccionado y se actualiza', async (browser) => {
   const page = await nuevaPagina(browser);
-  await page.check('#rpg-tabla tr:nth-child(1) input.rpg-check');
-  await page.check('#rpg-tabla tr:nth-child(2) input.rpg-check');
+  await page.check('#rpg-tabla tr[data-id="a"] input.rpg-check');
+  await page.check('#rpg-tabla tr[data-id="b"] input.rpg-check');
   afirmar(await page.isVisible('#rpg-barra-seleccion'), 'la barra debe verse');
   const texto = await page.textContent('#rpg-barra-seleccion');
   afirmar(/2 recibos seleccionados/.test(texto), `contador: ${texto}`);
   afirmar(texto.includes('$6,000.50'), `total: ${texto}`);
   afirmar(await page.isVisible('#rpg-btn-ver-resumen'), "falta 'Ver resumen'");
-  await page.uncheck('#rpg-tabla tr:nth-child(2) input.rpg-check');
+  await page.uncheck('#rpg-tabla tr[data-id="b"] input.rpg-check');
   afirmar(/1 recibo seleccionado\b/.test(await page.textContent('#rpg-barra-seleccion')), 'singular con 1');
-  await page.uncheck('#rpg-tabla tr:nth-child(1) input.rpg-check');
+  await page.uncheck('#rpg-tabla tr[data-id="a"] input.rpg-check');
   afirmar(!(await page.isVisible('#rpg-barra-seleccion')), 'la barra se oculta sin selección');
 });
 
@@ -108,7 +111,7 @@ caso('"seleccionar todos" marca solo los visibles según los filtros y refleja e
   igual(await marcadas(page), 3, 'marcadas');
   afirmar(/3 recibos seleccionados/.test(await page.textContent('#rpg-barra-seleccion')), 'contador de 3');
   afirmar((await page.textContent('#rpg-barra-seleccion')).includes('$8,000.50'), 'el recibo oculto (300) no cuenta');
-  await page.uncheck('#rpg-tabla tr:nth-child(1) input.rpg-check');
+  await page.uncheck('#rpg-tabla tr[data-id="a"] input.rpg-check');
   igual(await page.$eval('#rpg-check-todos', (c) => ({ c: c.checked, i: c.indeterminate })), { c: false, i: true }, 'estado parcial');
   await page.click('#rpg-check-todos'); // en estado parcial (sin marcar) un clic marca todos los visibles
   igual(await marcadas(page), 3, 'marcar todos desde el estado parcial');
@@ -148,7 +151,7 @@ caso('el resumen agrupa por proveedor de mayor a menor, desglosa por forma de pa
 
 caso('con una sola fecha el modal dice "Día dd/mm/aaaa"; el resumen respeta solo lo seleccionado', async (browser) => {
   const page = await nuevaPagina(browser);
-  await page.check('#rpg-tabla tr:nth-child(2) input.rpg-check');
+  await page.check('#rpg-tabla tr[data-id="b"] input.rpg-check');
   await page.click('#rpg-btn-ver-resumen');
   const modal = await page.textContent('#rpg-resumen-overlay');
   afirmar(modal.includes('Día 02/10/2026'), `fecha única: ${modal}`);
