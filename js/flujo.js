@@ -121,7 +121,8 @@ function construirMovimientosFlujo(datos) {
     movimientos.push(movimiento({
       origen: esAnticipo ? 'anticipo' : 'pago', tipo: TIPO_SALIDA, fecha: p.fecha, fechaRegistro: texto(p.fechaRegistro),
       concepto: esAnticipo ? 'Anticipo a proveedor' : (p.abonoSaldoInicial ? 'Abono a saldo inicial' : 'Pago a proveedor'), contraparte: texto(p.proveedor), folio: texto(p.ticket),
-      salida: esAnticipo ? numero(p.pagado) : numero(p.pagado) - numero(p.iva)
+      salida: esAnticipo ? numero(p.pagado) : numero(p.pagado) - numero(p.iva),
+      grupoPagoId: texto(p.grupoPagoId)
     }));
   });
 
@@ -192,6 +193,54 @@ function calcularAcumuladoAlCierre(movimientos, fechaFinal) {
   return redondear(acumulado);
 }
 
+// Un recibo (mismo grupoPagoId: pagos de tickets + anticipo) en UNA línea «Pago a proveedor - PROVEEDOR (Recibo)» por el total de
+// sus movimientos (el dinero entregado). La línea va en el lugar del último movimiento del recibo y lleva su saldo, así que el saldo
+// corrido, los totales y los montos no cambian. Los movimientos originales quedan en `detalle` (botón Ver desglose y exportaciones con
+// desglose). Solo se agrupan recibos con 2 o más movimientos; los demás movimientos pasan igual.
+function agruparMovimientosFlujoPorRecibo(movimientos) {
+  const lista = Array.isArray(movimientos) ? movimientos : [];
+  const grupos = new Map();
+  lista.forEach((m) => {
+    if ((m.origen !== 'pago' && m.origen !== 'anticipo') || !m.grupoPagoId) return;
+    const clave = `${m.fecha}|${m.grupoPagoId}`;
+    grupos.set(clave, (grupos.get(clave) || []).concat(m));
+  });
+  const resultado = [];
+  lista.forEach((m) => {
+    const clave = `${m.fecha}|${m.grupoPagoId}`;
+    const detalle = (m.origen === 'pago' || m.origen === 'anticipo') && m.grupoPagoId ? grupos.get(clave) : null;
+    if (!detalle || detalle.length < 2) {
+      resultado.push(m);
+      return;
+    }
+    if (detalle[detalle.length - 1] !== m) return;
+    const proveedor = detalle[0].contraparte;
+    const tickets = detalle.filter((d) => d.origen === 'pago').length;
+    const conAnticipo = detalle.some((d) => d.origen === 'anticipo');
+    resultado.push({
+      origen: 'recibo', tipo: TIPO_SALIDA, fecha: m.fecha, fechaRegistro: m.fechaRegistro,
+      concepto: `Pago a proveedor - ${proveedor} (Recibo)`, contraparte: proveedor,
+      folio: `${tickets} ticket${tickets === 1 ? '' : 's'}${conAnticipo ? ' + anticipo' : ''}`,
+      rubro: 'operacion', entrada: 0, salida: redondear(detalle.reduce((suma, d) => suma + d.salida, 0)),
+      saldo: m.saldo, manualId: null, grupoPagoId: m.grupoPagoId, detalle
+    });
+  });
+  return resultado;
+}
+
+// Para exportar con desglose: cada línea de recibo seguida de sus movimientos (concepto con «↳ », esDesglose: true). Los totales de
+// las exportaciones se calculan aparte, sobre los movimientos sin agrupar: el desglose nunca se suma dos veces.
+function expandirDesgloseFlujo(lineas) {
+  const resultado = [];
+  (lineas || []).forEach((l) => {
+    resultado.push(l);
+    if (l.origen === 'recibo' && Array.isArray(l.detalle)) {
+      l.detalle.forEach((d) => resultado.push({ ...d, concepto: `↳ ${d.concepto}`, esDesglose: true }));
+    }
+  });
+  return resultado;
+}
+
 function normalizarBusqueda(valor) {
   return texto(valor).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
@@ -258,6 +307,8 @@ window.EVE_FLUJO = {
   calcularTotalesFlujo,
   calcularAcumuladoAlCierre,
   filtrarMovimientosFlujo,
+  agruparMovimientosFlujoPorRecibo,
+  expandirDesgloseFlujo,
   construirMovimientoManualDesdeFormulario
 };
 
@@ -266,6 +317,9 @@ window.EVE_FLUJO = {
 let tabActiva = 'hoy';
 let filtros = { desde: '', hasta: '', texto: '', tipo: '' };
 let editandoId = null;
+// Recibos con el desglose abierto (clave fecha|grupoPagoId); sobreviven al re-render. incluirDesglose: opción de las exportaciones.
+const desglosesAbiertos = new Set();
+let incluirDesglose = false;
 
 function usuarioActual() {
   return (window.EVE.currentUser && window.EVE.currentUser.username) || 'Admin';
@@ -440,10 +494,23 @@ function crearBotonAccion(textoBoton, alHacerClic) {
   return boton;
 }
 
-function construirFilaTabla(m) {
+function construirFilaTabla(m, alAlternarDesglose) {
   const fila = document.createElement('tr');
   const celdaConcepto = document.createElement('td');
   celdaConcepto.textContent = m.concepto;
+  if (m.origen === 'recibo') {
+    fila.className = 'flujo-fila-recibo';
+    fila.dataset.grupo = m.grupoPagoId;
+    const abierto = desglosesAbiertos.has(`${m.fecha}|${m.grupoPagoId}`);
+    const boton = crearBotonAccion(abierto ? 'Ocultar desglose' : 'Ver desglose', alAlternarDesglose);
+    boton.classList.add('flujo-btn-desglose');
+    boton.style.marginLeft = '0.5rem';
+    celdaConcepto.appendChild(boton);
+  }
+  if (m.esDesglose) {
+    fila.className = 'flujo-fila-desglose';
+    fila.style.cssText = 'color:#6b7280;background:#f6f7f9;font-size:0.9em';
+  }
   const celdaTexto = (contenido) => {
     const celda = document.createElement('td');
     celda.textContent = contenido;
@@ -477,7 +544,26 @@ function llenarTabla(movimientos) {
     tbody.appendChild(fila);
     return;
   }
-  movimientos.forEach((m) => tbody.appendChild(construirFilaTabla(m)));
+  movimientos.forEach((m) => {
+    if (m.origen !== 'recibo') {
+      tbody.appendChild(construirFilaTabla(m));
+      return;
+    }
+    const clave = `${m.fecha}|${m.grupoPagoId}`;
+    const filasDetalle = m.detalle.map((d) => {
+      const filaDetalle = construirFilaTabla({ ...d, concepto: `↳ ${d.concepto}`, esDesglose: true });
+      filaDetalle.style.display = desglosesAbiertos.has(clave) ? '' : 'none';
+      return filaDetalle;
+    });
+    const filaRecibo = construirFilaTabla(m, (evento) => {
+      const abrir = !desglosesAbiertos.has(clave);
+      if (abrir) desglosesAbiertos.add(clave); else desglosesAbiertos.delete(clave);
+      filasDetalle.forEach((f) => { f.style.display = abrir ? '' : 'none'; });
+      evento.target.textContent = abrir ? 'Ocultar desglose' : 'Ver desglose';
+    });
+    tbody.appendChild(filaRecibo);
+    filasDetalle.forEach((f) => tbody.appendChild(f));
+  });
 }
 
 function renderizarVista() {
@@ -486,7 +572,7 @@ function renderizarVista() {
   const movimientos = filtrarMovimientosFlujo(todos, tabActiva, filtros);
   renderizarAvisoFuentes();
   renderizarStats(movimientos, calcularAcumuladoAlCierre(todos, window.obtenerRangoYEtiqueta(tabActiva, filtros).hasta));
-  llenarTabla(movimientos);
+  llenarTabla(agruparMovimientosFlujoPorRecibo(movimientos));
 }
 
 // Movimientos manuales: alta, edición y eliminación
@@ -728,7 +814,7 @@ function abrirVistaCapturaFlujo() {
       { label: 'Acumulado al cierre', valor: window.formatearMoneda(calcularAcumuladoAlCierre(todos, window.obtenerRangoYEtiqueta(tabActiva, filtros).hasta)) }
     ] : undefined,
     columnas: COLUMNAS_CAPTURA_FLUJO,
-    filas: (hayMovimientos && !sinTabla) ? movimientos : undefined,
+    filas: (hayMovimientos && !sinTabla) ? agruparMovimientosFlujoPorRecibo(movimientos) : undefined,
     sinTabla: hayMovimientos && sinTabla,
     notaSinTabla: 'Lista completa disponible en pantalla',
     vacioMensaje: 'Sin movimientos en este periodo'
@@ -741,8 +827,9 @@ function construirResumenExportacion() {
   const todos = obtenerTodosLosMovimientos();
   const movimientos = filtrarMovimientosFlujo(todos, tabActiva, filtros);
   const periodo = window.obtenerRangoYEtiqueta(tabActiva, filtros);
+  const lineas = agruparMovimientosFlujoPorRecibo(movimientos);
   return {
-    movimientos,
+    movimientos: incluirDesglose ? expandirDesgloseFlujo(lineas) : lineas,
     periodo,
     totales: calcularTotalesFlujo(movimientos),
     acumuladoAlCierre: calcularAcumuladoAlCierre(todos, periodo.hasta)
@@ -821,7 +908,8 @@ function construirFilasCSVFlujo(movimientos, totales, acumuladoAlCierre) {
     'Entrada': m.entrada,
     'Salida': m.salida,
     'Saldo': m.saldo,
-    'Origen': m.origen
+    // Las filas de desglose repiten montos ya incluidos en su línea de recibo: se marcan para no sumarlas dos veces.
+    'Origen': m.esDesglose ? `desglose (${m.origen})` : m.origen
   }));
   const resumen = (concepto, extra) => ({
     'Fecha': '', 'Tipo': '', 'Rubro': '', 'Concepto': concepto, 'Cliente/Proveedor': '', 'Folio': '', 'Entrada': '', 'Salida': '', 'Saldo': '', 'Origen': '', ...extra
@@ -865,6 +953,17 @@ function crearBarraAcciones() {
   div.appendChild(crearBotonAccion('Exportar TXT', exportarFlujoTXT));
   div.appendChild(crearBotonAccion('Exportar PDF', exportarFlujoPDF));
   div.appendChild(crearBotonAccion('Exportar CSV', exportarFlujoCSV));
+  const opcionDesglose = document.createElement('label');
+  opcionDesglose.className = 'flujo-opcion-desglose';
+  opcionDesglose.style.cssText = 'display:inline-flex;align-items:center;gap:0.35rem;margin-left:0.5rem';
+  const checkDesglose = document.createElement('input');
+  checkDesglose.type = 'checkbox';
+  checkDesglose.id = 'flujo-incluir-desglose';
+  checkDesglose.checked = incluirDesglose;
+  checkDesglose.addEventListener('change', () => { incluirDesglose = checkDesglose.checked; });
+  opcionDesglose.appendChild(checkDesglose);
+  opcionDesglose.appendChild(document.createTextNode('Incluir desglose de recibos en exportaciones'));
+  div.appendChild(opcionDesglose);
   const botonCaptura = crearBotonAccion('Vista para captura', abrirVistaCapturaFlujo);
   botonCaptura.id = 'btn-vista-captura-flujo';
   div.appendChild(botonCaptura);
@@ -875,6 +974,8 @@ function renderFlujo(container) {
   tabActiva = 'hoy';
   filtros = { desde: '', hasta: '', texto: '', tipo: '' };
   editandoId = null;
+  desglosesAbiertos.clear();
+  incluirDesglose = false;
 
   if (window.puedeEscribir(PERMISO)) container.appendChild(crearFormulario());
   container.appendChild(crearTabsInternas());
