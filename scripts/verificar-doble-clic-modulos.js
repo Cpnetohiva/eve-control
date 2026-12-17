@@ -86,7 +86,8 @@ const MODULOS = [
       // kg y precio varían con n: dos pagos que coinciden en 4 o más campos activarían el aviso de posible duplicado
       await page.fill('#pg-kg', String(100 + n));
       await page.fill('#pg-precio', String(5 + n));
-      await page.fill('#pg-pagado', '500');
+      // El importe también varía: dos pagos iguales al mismo proveedor en menos de 60 s se bloquean (pago repetido).
+      await page.fill('#pg-pagado', String(500 + n));
       await page.fill('#pg-fecha', FECHA);
       await page.fill('#pg-nota', 'Pago de prueba sin cuenta por pagar');
     }

@@ -3983,8 +3983,10 @@ async function manejarEnvioPago(evento) {
   const botonGuardar = document.getElementById('cxp-modal-guardar');
   let reciboPorFirmar = null;
   await window.protegerContraDobleRegistro('pagos-general', async () => {
+    // Mismo proveedor y mismo importe en el último minuto: no se guarda (doble clic o doble captura).
+    if (window.bloquearPagoRepetido('proveedor', modalContexto.proveedor, monto)) return false;
     envioPagoEnCurso = true;
-    botonGuardar.disabled = true;
+    const restaurarBoton = window.marcarBotonGuardando(botonGuardar);
     try {
       if (ticket) {
         const cxp = window.EVE.cuentasPorPagar.find((c) => c.proveedor === modalContexto.proveedor && String(c.ticket) === ticket);
@@ -4035,6 +4037,7 @@ async function manejarEnvioPago(evento) {
           fecha, registradoPor: usuario, origen: 'cxp_pago_general'
         });
       }
+      window.registrarPagoReciente('proveedor', modalContexto.proveedor, monto);
       cerrarModalPago();
       renderizarVistaActiva();
       window.showSuccess('Pago registrado');
@@ -4045,7 +4048,7 @@ async function manejarEnvioPago(evento) {
       return false;
     } finally {
       envioPagoEnCurso = false;
-      botonGuardar.disabled = false;
+      restaurarBoton();
     }
   });
 }
@@ -4129,7 +4132,7 @@ async function manejarGuardarComprobantePagoCxP() {
   }
   const boton = document.getElementById('cxp-comprobante-guardar');
   await window.protegerContraDobleRegistro('cxp-recibo-pago-general', async () => {
-    boton.disabled = true;
+    const restaurarBoton = window.marcarBotonGuardando(boton);
     try {
       if (recibo.formaPago === 'transferencia') {
         const input = document.getElementById('cxp-comprobante-archivo');
@@ -4140,8 +4143,14 @@ async function manejarGuardarComprobantePagoCxP() {
       } else {
         recibo.firmaBase64 = padFirmaComprobanteCxP.obtenerBase64();
       }
+      if (window.reciboDePagoYaGuardado(recibo.grupoPagoId)) {
+        cerrarModalComprobantePagoCxP();
+        window.showError('El recibo de este pago ya se guardó; no se duplicó');
+        return false;
+      }
       recibo.timestamp = new Date().toISOString();
       await window.guardarDato('recibos_pago', recibo);
+      window.marcarReciboDePagoGuardado(recibo.grupoPagoId);
       generarPDFRecibo(recibo, true);
       cerrarModalComprobantePagoCxP();
       window.showSuccess('Recibo generado y guardado');
@@ -4149,7 +4158,7 @@ async function manejarGuardarComprobantePagoCxP() {
       window.showError(error.message);
       return false;
     } finally {
-      boton.disabled = false;
+      restaurarBoton();
     }
   });
 }

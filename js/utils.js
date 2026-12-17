@@ -461,6 +461,89 @@ window.protegerContraDobleRegistro = async function (clave, accion) {
   return resultado;
 };
 
+// Botón de guardar mientras se escribe: deshabilitado y con «Guardando...». Devuelve la función que lo deja como estaba
+// (llamarla en finally: si la escritura falla el botón vuelve a quedar activo).
+window.marcarBotonGuardando = function (boton) {
+  if (!boton) return () => {};
+  const textoOriginal = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = 'Guardando...';
+  return () => {
+    boton.disabled = false;
+    boton.textContent = textoOriginal;
+  };
+};
+
+// Pago (o cobro) repetido: mismo tipo ('proveedor' | 'cliente'), misma contraparte y mismo importe en centavos dentro de
+// VENTANA_PAGO_REPETIDO_MS. Dos fuentes:
+//  1) los pagos guardados en esta sesión (registrarPagoReciente), aunque los datos en memoria todavía no se hayan recargado;
+//  2) los registros en memoria (window.EVE.registrosPagos o window.EVE.cobros) con fechaRegistro dentro de la ventana, sumados por
+//     grupoPagoId: un ticket con anticipo aplicado deja dos registros de UNA sola operación y cuenta como un solo pago (su total).
+// Devuelve null o { segundos, monto } con los segundos transcurridos desde el pago anterior.
+const pagosRecientes = new Map();
+const centavosPago = (monto) => Math.round((Number(monto) || 0) * 100);
+const nombrePago = (tipo, contraparte) => (tipo === 'cliente' ? window.normalizarCliente : window.normalizarProveedor)(String(contraparte || ''));
+const msRegistroPago = (r) => {
+  const f = r && r.fechaRegistro;
+  if (!f) return null;
+  if (typeof f.toDate === 'function') return f.toDate().getTime();
+  if (typeof f.seconds === 'number') return f.seconds * 1000;
+  const ms = Date.parse(f);
+  return Number.isNaN(ms) ? null : ms;
+};
+
+window.registrarPagoReciente = function (tipo, contraparte, monto, ahoraMs) {
+  pagosRecientes.set(`${tipo}|${nombrePago(tipo, contraparte)}|${centavosPago(monto)}`, ahoraMs || Date.now());
+};
+
+window.buscarPagoRepetido = function (tipo, contraparte, monto, ahoraMs) {
+  const ahora = ahoraMs || Date.now();
+  const ventana = window.VENTANA_PAGO_REPETIDO_MS;
+  const nombre = nombrePago(tipo, contraparte);
+  const cent = centavosPago(monto);
+  if (cent <= 0) return null;
+  const respuesta = (ms) => ({ segundos: Math.max(0, Math.round((ahora - ms) / 1000)), monto: cent / 100 });
+  const propio = pagosRecientes.get(`${tipo}|${nombre}|${cent}`);
+  if (propio && ahora - propio < ventana) return respuesta(propio);
+  const eve = window.EVE || {};
+  const registros = tipo === 'cliente' ? (eve.cobros || []) : (eve.registrosPagos || []);
+  const grupos = new Map();
+  registros.forEach((r, i) => {
+    if (!r || r.revertido) return;
+    const ms = msRegistroPago(r);
+    if (ms === null || ahora - ms >= ventana || ms > ahora + ventana) return;
+    if (nombrePago(tipo, tipo === 'cliente' ? r.cliente : r.proveedor) !== nombre) return;
+    const clave = r.grupoPagoId || r.id || `idx_${i}`;
+    const g = grupos.get(clave) || { cent: 0, ms };
+    g.cent += centavosPago(r.pagado);
+    g.ms = Math.max(g.ms, ms);
+    grupos.set(clave, g);
+  });
+  const repetido = Array.from(grupos.values()).find((g) => g.cent === cent);
+  return repetido ? respuesta(repetido.ms) : null;
+};
+
+// Un pago tiene UN solo recibo en recibos_pago: grupoPagoId cuyos recibos ya se guardaron en esta sesión (CxP y Pagos). Un segundo
+// clic, un reintento o reabrir el modal de firma no vuelven a escribir el recibo (dos recibos del mismo pago duplican el Dinero
+// entregado en el Estado de cuenta, aunque CxP haya aplicado el pago una sola vez).
+const recibosDePagoGuardados = new Set();
+window.reciboDePagoYaGuardado = function (grupoPagoId) {
+  return !!grupoPagoId && recibosDePagoGuardados.has(grupoPagoId);
+};
+window.marcarReciboDePagoGuardado = function (grupoPagoId) {
+  if (grupoPagoId) recibosDePagoGuardados.add(grupoPagoId);
+};
+
+// Mensaje común del bloqueo. Devuelve true si bloqueó (y ya avisó).
+window.bloquearPagoRepetido = function (tipo, contraparte, monto) {
+  const repetido = window.buscarPagoRepetido(tipo, contraparte, monto);
+  if (!repetido) return false;
+  const quien = tipo === 'cliente' ? 'del cliente' : 'al proveedor';
+  const que = tipo === 'cliente' ? 'un cobro' : 'un pago';
+  window.showError(`Ya se registró ${que} de ${window.formatearMoneda(repetido.monto)} ${quien} ${nombrePago(tipo, contraparte)} hace ${repetido.segundos} s. Para evitar un duplicado no se guardó. Si es otro ${tipo === 'cliente' ? 'cobro' : 'pago'} distinto, espera un minuto y vuelve a registrarlo.`);
+  return true;
+};
+
 // No se auto-elimina: espera a que la persona decida recargar, para no
 // interrumpirla a mitad de una captura.
 window.showUpdateAvailable = function (alActualizar) {

@@ -1599,8 +1599,10 @@ async function manejarEnvioPago(evento) {
 
   const botonGuardar = document.getElementById('cxc-modal-guardar');
   await window.protegerContraDobleRegistro('cxc-cobro', async () => {
+    // Mismo cliente y mismo importe en el último minuto: no se guarda (doble clic o doble captura).
+    if (window.bloquearPagoRepetido('cliente', modalContexto.cliente, monto)) return false;
     envioPagoEnCurso = true;
-    botonGuardar.disabled = true;
+    const restaurarBoton = window.marcarBotonGuardando(botonGuardar);
     try {
       let mensajeExito;
       // Aviso (no bloqueo) si ya hay un cobro del mismo cliente, fecha, monto y forma de pago (y folio, si se indicó).
@@ -1628,6 +1630,7 @@ async function manejarEnvioPago(evento) {
           ? `Pago aplicado. ${avisoSobranteCobro(modalContexto.cliente, resultado.sobranteRegistrado)}`
           : 'Pago registrado';
       }
+      window.registrarPagoReciente('cliente', modalContexto.cliente, monto);
       cerrarModalPago();
       renderizarVistaActiva();
       window.showSuccess(mensajeExito);
@@ -1637,6 +1640,7 @@ async function manejarEnvioPago(evento) {
     } finally {
       cobroDuplicadoConfirmado = false;
       envioPagoEnCurso = false;
+      restaurarBoton();
       actualizarVistaPreviaFactura();
     }
   });

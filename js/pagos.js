@@ -499,9 +499,13 @@ async function manejarConfirmarReciboPendiente() {
     archivoComprobante = inputComprobante.files && inputComprobante.files[0] ? inputComprobante.files[0] : null;
   }
   const boton = document.getElementById('rp-confirmar');
+  // Dinero de la operación: el monto capturado (Admin con excedente) o el total del recibo.
+  const montoOperacion = puedeEditarMontoRecibo() ? Number(document.getElementById('rp-monto').value) : reciboPendienteSeleccionado.montoTotal;
   await window.protegerContraDobleRegistro('pagos-recibo', async () => {
+    // Mismo proveedor y mismo importe en el último minuto: no se ejecuta (doble clic o doble captura).
+    if (window.bloquearPagoRepetido('proveedor', reciboPendienteSeleccionado.proveedor, montoOperacion)) return false;
     reciboPendienteEnCurso = true;
-    boton.disabled = true;
+    const restaurarBoton = window.marcarBotonGuardando(boton);
     try {
       const recibo = reciboPendienteSeleccionado;
       const cuentasFrescas = await revalidarYObtenerCuentasFrescas(recibo);
@@ -599,6 +603,7 @@ async function manejarConfirmarReciboPendiente() {
           }
         }
       }
+      window.registrarPagoReciente('proveedor', recibo.proveedor, window.redondearCentavos(totalAplicado + anticipoRegistrado));
       const indiceCache = recibosPendientesCache.findIndex((r) => r.id === recibo.id);
       if (indiceCache !== -1) recibosPendientesCache.splice(indiceCache, 1);
       renderizarListaRecibosPendientes();
@@ -622,6 +627,7 @@ async function manejarConfirmarReciboPendiente() {
           reciboFinal.comprobanteBase64 = await comprimirImagenComprobante(archivoComprobante);
         }
         await window.guardarDato('recibos_pago', reciboFinal);
+        window.marcarReciboDePagoGuardado(grupoPagoId);
         await window.actualizarDato('recibos_pendientes', recibo.id, { estado: 'completado' });
         window.EVE_CXP.generarPDFRecibo(reciboFinal, true);
         window.showSuccess('Recibo generado y guardado');
@@ -643,7 +649,7 @@ async function manejarConfirmarReciboPendiente() {
       return false;
     } finally {
       reciboPendienteEnCurso = false;
-      boton.disabled = false;
+      restaurarBoton();
     }
   });
 }
@@ -685,8 +691,15 @@ async function manejarGuardarFirmaPendiente() {
   }
   const boton = document.getElementById('rp-firma-guardar');
   await window.protegerContraDobleRegistro('pagos-recibo-firma', async () => {
+    // El recibo de este pago ya se guardó (segundo clic o reintento): no se escribe otro.
+    if (window.reciboDePagoYaGuardado(contextoFirmaPendiente.grupoPagoId)) {
+      contextoFirmaPendiente = null;
+      cerrarModalFirmaPendiente();
+      window.showError('El recibo de este pago ya se guardó; no se duplicó');
+      return false;
+    }
     firmaPendienteEnCurso = true;
-    boton.disabled = true;
+    const restaurarBoton = window.marcarBotonGuardando(boton);
     try {
       const recibo = {
         proveedor: contextoFirmaPendiente.proveedor,
@@ -702,6 +715,7 @@ async function manejarGuardarFirmaPendiente() {
         timestamp: new Date().toISOString()
       };
       await window.guardarDato('recibos_pago', recibo);
+      window.marcarReciboDePagoGuardado(recibo.grupoPagoId);
       await window.actualizarDato('recibos_pendientes', contextoFirmaPendiente.reciboPendienteId, { estado: 'completado' });
       window.EVE_CXP.generarPDFRecibo(recibo, true);
       contextoFirmaPendiente = null;
@@ -712,7 +726,7 @@ async function manejarGuardarFirmaPendiente() {
       return false;
     } finally {
       firmaPendienteEnCurso = false;
-      boton.disabled = false;
+      restaurarBoton();
     }
   });
 }
@@ -771,7 +785,11 @@ async function manejarEnvioFormulario(evento) {
     window.showError('Este ticket no está en Cuentas por Pagar — agrega una nota explicando el motivo');
     return;
   }
+  const botonGuardar = (evento && evento.submitter) || document.querySelector('#pagos-form button[type="submit"]');
   await window.protegerContraDobleRegistro('pagos', async () => {
+    // Mismo proveedor y mismo importe en el último minuto: no se guarda (doble clic o doble captura).
+    if (window.bloquearPagoRepetido('proveedor', datos.proveedor, datos.pagado)) return false;
+    const restaurarBoton = window.marcarBotonGuardando(botonGuardar);
     try {
       const registro = construirRegistroDesdeFormulario(datos);
       if (nota) registro.nota = nota;
@@ -785,6 +803,7 @@ async function manejarEnvioFormulario(evento) {
       if (revision.confirmado) registro.duplicadoConfirmado = true;
       const id = await window.guardarDato('pagos', registro);
       insertarRegistroEnMemoria({ id, ...registro, fechaRegistro: new Date().toISOString() });
+      window.registrarPagoReciente('proveedor', registro.proveedor, registro.pagado);
 
       if (cxpVinculada) {
         const usuario = (window.EVE.currentUser && window.EVE.currentUser.username) || 'Admin';
@@ -814,6 +833,8 @@ async function manejarEnvioFormulario(evento) {
     } catch (error) {
       window.showError(error.message);
       return false;
+    } finally {
+      restaurarBoton();
     }
   });
 }
