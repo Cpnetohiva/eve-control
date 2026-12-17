@@ -49,6 +49,7 @@ const ORDEN_TABS = [
   { permiso: 'cxc', id: 'cobros', nombre: 'Cobros', grupo: 'ventas' },
   { permiso: 'gastos', id: 'gastos', nombre: 'Gastos', grupo: 'finanzas' },
   { permiso: 'flujo', id: 'flujo', nombre: 'Flujo de efectivo', grupo: 'finanzas' },
+  { permiso: 'flujo', id: 'dondeDinero', nombre: '¿Dónde está el dinero?', grupo: 'finanzas' },
   { permiso: 'cotizaciones', id: 'cotizaciones', nombre: 'Cotizaciones', grupo: 'ventas' },
   { permiso: 'recibosDinero', id: 'recibosDinero', nombre: 'Recibos de dinero', grupo: 'ventas' },
   { permiso: 'control_produccion', id: 'controlProduccion', nombre: 'Control Producción', grupo: 'planta' },
