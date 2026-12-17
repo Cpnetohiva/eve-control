@@ -156,6 +156,14 @@ caso('la sección se pinta: bloque, comprobación y anticipos vivos; selector Es
   igual(dash.errores, [], 'errores');
 });
 
+caso('sin permiso para leer recibos_pago (u otra fuente): aviso en lugar de cifras incompletas', async (browser) => {
+  const dash = await paginaDashboard(browser, datosCrudos());
+  await dash.evaluate(() => { window.COL_FALLAS = ['recibos_pago']; window.__dash.rDondeDinero(); });
+  const texto = await dash.$eval('#p-dinero', (el) => el.textContent);
+  afirmar(texto.includes('necesita leer recibos_pago') && !texto.includes('$'), `aviso: ${texto}`);
+  igual(await dash.$('#dedBloque'), null, 'sin bloque de cifras');
+});
+
 (async () => {
   const browser = await chromium.launch();
   let fallas = 0;
