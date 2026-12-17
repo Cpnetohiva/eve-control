@@ -106,12 +106,18 @@ function construirMovimientosFlujo(datos) {
   const d = datos || {};
   const movimientos = [];
 
-  (d.cobros || []).forEach((c) => {
+  // claveCobro: a qué cobro (dinero de una sola operación de CxC) pertenece cada documento; mismo criterio que el listado de Cobros
+  // (grupoPagoId, o la regla de 120 s en históricos). Sin el motor cargado se usa grupoPagoId.
+  const motorCobros = window.EVE_COBROS_AGRUPADOS;
+  const clavesCobros = motorCobros ? motorCobros.mapaClavesCobros(d.cobros || []) : null;
+  (d.cobros || []).forEach((c, indice) => {
     if (c.revertido || !dentroDelFlujo(c.fecha)) return;
     movimientos.push(movimiento({
       origen: 'cobro', tipo: TIPO_ENTRADA, fecha: c.fecha, fechaRegistro: texto(c.fechaRegistro),
       concepto: c.origen === 'anticipo' ? 'Anticipo cliente' : 'Cobro', contraparte: texto(c.cliente), folio: texto(c.folio),
-      entrada: window.cobroSinIva(c, d.cuentasPorCobrar, d.ventas)
+      entrada: window.cobroSinIva(c, d.cuentasPorCobrar, d.ventas),
+      claveCobro: (clavesCobros && clavesCobros.get(c.id || `idx_${indice}`)) || texto(c.grupoPagoId),
+      esSobrante: c.origen === 'anticipo'
     }));
   });
 
@@ -197,29 +203,55 @@ function calcularAcumuladoAlCierre(movimientos, fechaFinal) {
 // sus movimientos (el dinero entregado). La línea va en el lugar del último movimiento del recibo y lleva su saldo, así que el saldo
 // corrido, los totales y los montos no cambian. Los movimientos originales quedan en `detalle` (botón Ver desglose y exportaciones con
 // desglose). Solo se agrupan recibos con 2 o más movimientos; los demás movimientos pasan igual.
+// Con la misma mecánica, las entradas de un mismo COBRO de cliente (misma claveCobro: folios + sobrante) van en UNA línea
+// «Cobro - CLIENTE» (origen 'cobro_agrupado') por la suma de sus entradas; en el Flujo las entradas son sin IVA, como siempre.
+function grupoFlujoDe(m) {
+  if ((m.origen === 'pago' || m.origen === 'anticipo') && m.grupoPagoId) return { tipo: 'recibo', id: m.grupoPagoId };
+  if (m.origen === 'cobro' && m.claveCobro) return { tipo: 'cobro', id: m.claveCobro };
+  return null;
+}
+
+function esLineaAgrupadaFlujo(m) {
+  return !!m && (m.origen === 'recibo' || m.origen === 'cobro_agrupado') && Array.isArray(m.detalle);
+}
+
 function agruparMovimientosFlujoPorRecibo(movimientos) {
   const lista = Array.isArray(movimientos) ? movimientos : [];
+  const claveDe = (m, g) => `${g.tipo}|${m.fecha}|${g.id}`;
   const grupos = new Map();
   lista.forEach((m) => {
-    if ((m.origen !== 'pago' && m.origen !== 'anticipo') || !m.grupoPagoId) return;
-    const clave = `${m.fecha}|${m.grupoPagoId}`;
+    const g = grupoFlujoDe(m);
+    if (!g) return;
+    const clave = claveDe(m, g);
     grupos.set(clave, (grupos.get(clave) || []).concat(m));
   });
   const resultado = [];
   lista.forEach((m) => {
-    const clave = `${m.fecha}|${m.grupoPagoId}`;
-    const detalle = (m.origen === 'pago' || m.origen === 'anticipo') && m.grupoPagoId ? grupos.get(clave) : null;
+    const g = grupoFlujoDe(m);
+    const detalle = g ? grupos.get(claveDe(m, g)) : null;
     if (!detalle || detalle.length < 2) {
       resultado.push(m);
       return;
     }
     if (detalle[detalle.length - 1] !== m) return;
-    const proveedor = detalle[0].contraparte;
+    const contraparte = detalle[0].contraparte;
+    if (g.tipo === 'cobro') {
+      const folios = detalle.filter((d) => !d.esSobrante).length;
+      const conSobrante = detalle.some((d) => d.esSobrante);
+      resultado.push({
+        origen: 'cobro_agrupado', tipo: TIPO_ENTRADA, fecha: m.fecha, fechaRegistro: m.fechaRegistro,
+        concepto: `Cobro - ${contraparte}`, contraparte,
+        folio: `${folios} folio${folios === 1 ? '' : 's'}${conSobrante ? ' + a favor' : ''}`,
+        rubro: detalle[0].rubro, entrada: redondear(detalle.reduce((suma, d) => suma + d.entrada, 0)), salida: 0,
+        saldo: m.saldo, manualId: null, grupoPagoId: g.id, detalle
+      });
+      return;
+    }
     const tickets = detalle.filter((d) => d.origen === 'pago').length;
     const conAnticipo = detalle.some((d) => d.origen === 'anticipo');
     resultado.push({
       origen: 'recibo', tipo: TIPO_SALIDA, fecha: m.fecha, fechaRegistro: m.fechaRegistro,
-      concepto: `Pago a proveedor - ${proveedor} (Recibo)`, contraparte: proveedor,
+      concepto: `Pago a proveedor - ${contraparte} (Recibo)`, contraparte,
       folio: `${tickets} ticket${tickets === 1 ? '' : 's'}${conAnticipo ? ' + anticipo' : ''}`,
       rubro: 'operacion', entrada: 0, salida: redondear(detalle.reduce((suma, d) => suma + d.salida, 0)),
       saldo: m.saldo, manualId: null, grupoPagoId: m.grupoPagoId, detalle
@@ -228,13 +260,14 @@ function agruparMovimientosFlujoPorRecibo(movimientos) {
   return resultado;
 }
 
-// Para exportar con desglose: cada línea de recibo seguida de sus movimientos (concepto con «↳ », esDesglose: true). Los totales de
-// las exportaciones se calculan aparte, sobre los movimientos sin agrupar: el desglose nunca se suma dos veces.
-function expandirDesgloseFlujo(lineas) {
+// Para exportar con desglose: cada línea agrupada (recibo o cobro) seguida de sus movimientos (concepto con «↳ », esDesglose: true).
+// Los totales de las exportaciones se calculan aparte, sobre los movimientos sin agrupar: el desglose nunca se suma dos veces.
+// `abiertos` (opcional, Set de claves fecha|grupo): solo se expanden esas líneas (Vista para captura con los desgloses abiertos).
+function expandirDesgloseFlujo(lineas, abiertos) {
   const resultado = [];
   (lineas || []).forEach((l) => {
     resultado.push(l);
-    if (l.origen === 'recibo' && Array.isArray(l.detalle)) {
+    if (esLineaAgrupadaFlujo(l) && (!abiertos || abiertos.has(`${l.fecha}|${l.grupoPagoId}`))) {
       l.detalle.forEach((d) => resultado.push({ ...d, concepto: `↳ ${d.concepto}`, esDesglose: true }));
     }
   });
@@ -308,6 +341,7 @@ window.EVE_FLUJO = {
   calcularAcumuladoAlCierre,
   filtrarMovimientosFlujo,
   agruparMovimientosFlujoPorRecibo,
+  esLineaAgrupadaFlujo,
   expandirDesgloseFlujo,
   construirMovimientoManualDesdeFormulario
 };
@@ -498,8 +532,8 @@ function construirFilaTabla(m, alAlternarDesglose) {
   const fila = document.createElement('tr');
   const celdaConcepto = document.createElement('td');
   celdaConcepto.textContent = m.concepto;
-  if (m.origen === 'recibo') {
-    fila.className = 'flujo-fila-recibo';
+  if (esLineaAgrupadaFlujo(m)) {
+    fila.className = m.origen === 'cobro_agrupado' ? 'flujo-fila-recibo flujo-fila-cobro' : 'flujo-fila-recibo';
     fila.dataset.grupo = m.grupoPagoId;
     const abierto = desglosesAbiertos.has(`${m.fecha}|${m.grupoPagoId}`);
     const boton = crearBotonAccion(abierto ? 'Ocultar desglose' : 'Ver desglose', alAlternarDesglose);
@@ -545,7 +579,7 @@ function llenarTabla(movimientos) {
     return;
   }
   movimientos.forEach((m) => {
-    if (m.origen !== 'recibo') {
+    if (!esLineaAgrupadaFlujo(m)) {
       tbody.appendChild(construirFilaTabla(m));
       return;
     }
@@ -816,7 +850,8 @@ function abrirVistaCapturaFlujo() {
       { label: 'Acumulado al cierre', valor: window.formatearMoneda(calcularAcumuladoAlCierre(todos, window.obtenerRangoYEtiqueta(tabActiva, filtros).hasta)) }
     ] : undefined,
     columnas: COLUMNAS_CAPTURA_FLUJO,
-    filas: (hayMovimientos && !sinTabla) ? agruparMovimientosFlujoPorRecibo(movimientos) : undefined,
+    // Líneas agrupadas (recibos y cobros) y, debajo, el desglose de las que estén abiertas en pantalla.
+    filas: (hayMovimientos && !sinTabla) ? expandirDesgloseFlujo(agruparMovimientosFlujoPorRecibo(movimientos), desglosesAbiertos) : undefined,
     sinTabla: hayMovimientos && sinTabla,
     notaSinTabla: 'Lista completa disponible en pantalla',
     vacioMensaje: 'Sin movimientos en este periodo'
