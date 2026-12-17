@@ -358,7 +358,7 @@ function esCuentaSaldoInicial(c) {
 }
 
 // Estado de cuenta SENCILLO de un proveedor. Solo dos tipos de movimiento:
-//   - entrega: «Entregaste X kg» por el importe COMPLETO del ticket (cuentas_por_pagar.total; una cuenta de saldo inicial es «Saldo anterior»);
+//   - entrega: ticket, material, kg y precio por kg, por el importe COMPLETO del ticket (cuentas_por_pagar.total; una cuenta de saldo inicial es «Saldo anterior»);
 //   - pago:    «Te pagamos» / «Te adelantamos» por el Dinero entregado de cada recibo del motor (incluye pagos generales y pagos sueltos).
 // Los usos de anticipo NO son movimientos (no hay dinero nuevo). Saldo = entregas − dinero entregado: positivo = te debemos, negativo = nos debes.
 // datos: { cuentasPorPagar, recibos, pagos, proveedores, proveedor, desde, hasta, hoy }.
@@ -378,11 +378,18 @@ function estadoCuentaProveedor(datos) {
   const movimientos = [
     ...cuentas.map((c) => {
       const saldoInicial = esCuentaSaldoInicial(c);
+      const kg = saldoInicial ? 0 : (Number(c.kg) || 0);
+      const importeC = centavos(c.total);
+      // Precio por kg: el del ticket (precioEfectivo de la CxP). Si el ticket no lo tiene guardado se calcula importe ÷ kg y se marca.
+      const precioGuardado = Number(c.precioEfectivo);
+      const tienePrecio = Number.isFinite(precioGuardado) && precioGuardado > 0;
       return {
         tipo: 'entrega', fecha: normalizarFecha(c.fechaTicket || c.fecha), orden: 0, clave: String(c.ticket || ''),
-        etiqueta: saldoInicial ? 'Saldo anterior' : 'Entregaste', saldoInicial,
-        ticket: c.ticket || '', material: c.material || '', kg: saldoInicial ? 0 : (Number(c.kg) || 0),
-        importeC: centavos(c.total)
+        etiqueta: saldoInicial ? 'Saldo anterior' : 'Entrega', saldoInicial,
+        ticket: c.ticket || '', material: String(c.material || '').trim(), kg,
+        precio: saldoInicial ? 0 : (tienePrecio ? precioGuardado : (kg > 0 ? Math.round(importeC / kg) / 100 : 0)),
+        precioCalculado: !saldoInicial && !tienePrecio,
+        importeC
       };
     }),
     ...anticipos.recibos.filter((r) => !r.revertido && centavos(r.dineroEntregado) !== 0).map((r) => ({
@@ -423,7 +430,7 @@ function estadoCuentaProveedor(datos) {
   const anticipoVigenteC = centavos(delProveedor.anticipoVigente);
   const esperadoC = saldoCxPC - anticipoVigenteC;
   const diferenciaC = saldoC - esperadoC;
-  return {
+  const estado = {
     proveedor: nombre,
     desde,
     hasta,
@@ -450,6 +457,88 @@ function estadoCuentaProveedor(datos) {
     // Detalle de tickets del periodo (segunda hoja opcional del PDF)
     tickets: enPeriodo.filter((m) => m.tipo === 'entrega')
   };
+  estado.recuadro = recuadroEstadoCuenta(estado);
+  // Se puede exportar (PDF y WhatsApp) solo si cuadra con CxP y si la aritmética del recuadro da el saldo final al centavo.
+  estado.exportable = estado.cuadre.cuadra && estado.recuadro.cuadre.cuadra;
+  return estado;
+}
+
+// Recuadro final del estado de cuenta sencillo (pantalla, PDF y WhatsApp), en este orden:
+//   ENTREGASTE: un renglón por material + precio por kg del periodo (kg, material, precio, importe), de mayor a menor importe;
+//               las CxP de saldo inicial van como «Saldo anterior». Después Total entregado (kg) e importe.
+//   Saldo inicial: «Más lo que te debíamos» o «Menos lo que nos debías» (no aparece si se empezó a mano).
+//   «Menos lo que te pagamos» (aunque sea 0.00).
+//   Resultado: HOY / AL dd/mm/aaaa TE DEBEMOS · NOS DEBES · ESTAMOS A MANO.
+// Cuadre: saldo inicial + total entregado − te pagamos = saldo final, en centavos. Los tickets sin precio guardado se reportan.
+function recuadroEstadoCuenta(estado) {
+  const grupos = new Map();
+  const ticketsSinPrecio = [];
+  let kgC = 0;
+  let entregadoC = 0;
+  (estado.tickets || []).forEach((t) => {
+    const importeC = centavos(t.importe);
+    entregadoC += importeC;
+    let clave;
+    if (t.saldoInicial) {
+      clave = 'saldo_anterior';
+    } else {
+      kgC += Math.round((Number(t.kg) || 0) * 100);
+      if (t.precioCalculado) ticketsSinPrecio.push({ ticket: t.ticket, material: t.material, kg: t.kg, importe: pesos(importeC), precio: t.precio });
+      clave = `${t.material}|${Math.round((Number(t.precio) || 0) * 10000)}`;
+    }
+    if (!grupos.has(clave)) {
+      grupos.set(clave, { saldoAnterior: !!t.saldoInicial, material: t.saldoInicial ? 'Saldo anterior' : t.material, precio: t.saldoInicial ? 0 : t.precio, kgC: 0, importeC: 0, precioCalculado: false, tickets: 0 });
+    }
+    const g = grupos.get(clave);
+    g.kgC += t.saldoInicial ? 0 : Math.round((Number(t.kg) || 0) * 100);
+    g.importeC += importeC;
+    g.tickets += 1;
+    if (t.precioCalculado) g.precioCalculado = true;
+  });
+  const entregas = Array.from(grupos.values())
+    .sort((a, b) => (b.importeC - a.importeC) || a.material.localeCompare(b.material, 'es') || (a.precio - b.precio))
+    .map((g) => ({ saldoAnterior: g.saldoAnterior, material: g.material, precio: g.precio, kg: g.kgC / 100, importe: pesos(g.importeC), tickets: g.tickets, precioCalculado: g.precioCalculado }));
+  const inicialC = centavos(estado.saldoInicial);
+  const pagadoC = centavos(estado.totales.dineroRecibido);
+  const finalC = centavos(estado.saldoFinal);
+  const resultadoC = inicialC + entregadoC - pagadoC;
+  const final = textoSaldoProveedor(pesos(finalC));
+  return {
+    entregas,
+    totalEntregado: { kg: kgC / 100, importe: pesos(entregadoC) },
+    saldoInicial: { clave: inicialC > 0 ? 'te_debiamos' : (inicialC < 0 ? 'nos_debias' : 'a_mano'), monto: pesos(Math.abs(inicialC)) },
+    tePagamos: pesos(pagadoC),
+    resultado: { clave: final.clave, texto: final.texto, monto: final.monto, esHoy: !!estado.esSaldoDeHoy, fecha: estado.hasta },
+    ticketsSinPrecio,
+    cuadre: { calculado: pesos(resultadoC), saldoFinal: pesos(finalC), diferencia: pesos(resultadoC - finalC), cuadra: resultadoC === finalC }
+  };
+}
+
+// Renglones del recuadro ya con texto (los mismos en pantalla, PDF y WhatsApp): [{ tipo, izquierda, derecha, clave }].
+// tipo: titulo | entrega | total | saldo_inicial | pagos | resultado. formatoMoneda/formatoKg/formatoFecha los da quien llama.
+function lineasRecuadroEstadoCuenta(estado, formatoMoneda, formatoKg, formatoFecha) {
+  const moneda = formatoMoneda || ((v) => `${Number(v).toFixed(2)}`);
+  const kg = formatoKg || ((v) => `${Number(v).toLocaleString('es-MX')} kg`);
+  const fecha = formatoFecha || ((f) => f);
+  const r = estado.recuadro || recuadroEstadoCuenta(estado);
+  const lineas = [{ tipo: 'titulo', izquierda: 'ENTREGASTE', derecha: '' }];
+  r.entregas.forEach((e) => lineas.push({
+    tipo: 'entrega',
+    izquierda: e.saldoAnterior ? 'Saldo anterior' : `${kg(e.kg)} ${e.material} a ${moneda(e.precio)}`,
+    derecha: moneda(e.importe)
+  }));
+  lineas.push({ tipo: 'total', izquierda: `Total entregado (${kg(r.totalEntregado.kg)})`, derecha: moneda(r.totalEntregado.importe) });
+  if (r.saldoInicial.clave === 'te_debiamos') lineas.push({ tipo: 'saldo_inicial', izquierda: 'Más lo que te debíamos', derecha: moneda(r.saldoInicial.monto), clave: 'te_debemos' });
+  if (r.saldoInicial.clave === 'nos_debias') lineas.push({ tipo: 'saldo_inicial', izquierda: 'Menos lo que nos debías', derecha: moneda(r.saldoInicial.monto), clave: 'nos_debes' });
+  lineas.push({ tipo: 'pagos', izquierda: 'Menos lo que te pagamos', derecha: moneda(r.tePagamos) });
+  const encabezado = r.resultado.esHoy ? 'HOY' : `AL ${fecha(r.resultado.fecha)}`;
+  lineas.push({
+    tipo: 'resultado',
+    izquierda: r.resultado.clave === 'a_mano' ? `${encabezado} ESTAMOS A MANO` : `${encabezado} ${r.resultado.texto.toUpperCase()} ${moneda(r.resultado.monto)}`,
+    derecha: '',
+    clave: r.resultado.clave
+  });
+  return lineas;
 }
 
 // Resumen de anticipos de UN proveedor para su tarjeta en CxP (mini resumen y filas de anticipo de «Pagos por día»), con los movimientos
@@ -483,26 +572,14 @@ function contienePalabraProhibida(texto) {
   return PALABRAS_PROHIBIDAS_ESTADO.find((p) => t.includes(p)) || (/(^|[\s$(])-\s?\$?\d/.test(t) ? 'signo negativo' : '') || '';
 }
 
-// Texto para WhatsApp: máximo 6 líneas, sin palabras prohibidas ni signos negativos.
-// formatoMoneda(pesos) y formatoKg(kg) los da quien llama (formatearMoneda de utils.js en EVE Control).
+// Texto para WhatsApp: título, periodo y el mismo contenido del recuadro final (ENTREGASTE por material y precio, total entregado, saldo
+// inicial, te pagamos y resultado). Sin límite de líneas; sin palabras prohibidas ni signos negativos («Más» y «Menos» sí se usan).
+// formatoMoneda(pesos), formatoKg(kg) y formatoFecha(iso) los da quien llama (formatearMoneda de utils.js en EVE Control).
 function textoWhatsAppEstadoCuenta(estado, formatoMoneda, formatoKg, formatoFecha) {
-  const moneda = formatoMoneda || ((v) => `$${Number(v).toFixed(2)}`);
-  const kg = formatoKg || ((v) => `${Number(v).toLocaleString('es-MX')} kg`);
   const fecha = formatoFecha || ((f) => f);
-  const inicio = textoSaldoProveedor(estado.saldoInicial);
-  const final = textoSaldoProveedor(estado.saldoFinal);
-  const encabezadoFinal = estado.esSaldoDeHoy ? 'HOY' : `AL ${fecha(estado.hasta)}`;
-  const lineaInicio = inicio.clave === 'te_debemos' ? `Al inicio te debíamos ${moneda(inicio.monto)}`
-    : (inicio.clave === 'nos_debes' ? `Al inicio nos debías ${moneda(inicio.monto)}` : 'Al inicio estábamos a mano');
-  const lineaFinal = final.clave === 'a_mano' ? `${encabezadoFinal} ESTAMOS A MANO` : `${encabezadoFinal} ${final.texto.toUpperCase()} ${moneda(final.monto)}`;
-  return [
-    `Estado de cuenta ${estado.proveedor}`,
-    `Del ${fecha(estado.desde)} al ${fecha(estado.hasta)}`,
-    lineaInicio,
-    `Entregaste ${kg(estado.totales.kg)} por ${moneda(estado.totales.importeEntregado)}`,
-    `Te pagamos ${moneda(estado.totales.dineroRecibido)}`,
-    lineaFinal
-  ].join('\n');
+  const lineas = lineasRecuadroEstadoCuenta(estado, formatoMoneda, formatoKg, formatoFecha)
+    .map((l) => (l.derecha ? `${l.izquierda} .... ${l.derecha}` : l.izquierda));
+  return [`Estado de cuenta ${estado.proveedor}`, `Del ${fecha(estado.desde)} al ${fecha(estado.hasta)}`, ...lineas].join('\n');
 }
 
 // Anticipo vivo más antiguo (PEPS): los usos de anticipo consumen primero el anticipo más viejo. Devuelve { fecha, pendiente } del
@@ -610,6 +687,8 @@ window.EVE_ANTICIPOS = {
   resumenAnticiposProveedor,
   textoSaldoProveedor,
   textoWhatsAppEstadoCuenta,
+  recuadroEstadoCuenta,
+  lineasRecuadroEstadoCuenta,
   contienePalabraProhibida,
   dondeEstaElDinero,
   compararConFlujo,

@@ -2,9 +2,11 @@
 
 // Estado de cuenta SENCILLO del proveedor (CxP, junto al Estado de cuenta proveedor de siempre, que no cambia).
 // Todas las cifras salen de window.EVE_ANTICIPOS.estadoCuentaProveedor: aquí solo se pinta, se exporta y se copia.
-// Vocabulario para el proveedor: «Entregaste X kg», «Te pagamos», «Te adelantamos», «Te debemos» (verde) y «Nos debes» (rojo).
-// Nunca: saldo a favor, aplicado, liquidado, abono ni signos negativos. Si el saldo no cuadra con CxP − anticipo vigente se avisa
-// con la diferencia y no se puede exportar (PDF ni WhatsApp).
+// Tabla: Fecha · Ticket · Material · Importe · Cómo vamos (los pagos dicen «Te pagamos» / «Te adelantamos» en Material).
+// Recuadro final (motor: lineasRecuadroEstadoCuenta): ENTREGASTE por material y precio, Total entregado, Más/Menos el saldo inicial,
+// Menos lo que te pagamos y el resultado. «Te debemos» en verde y «Nos debes» en rojo. Nunca: saldo a favor, aplicado, liquidado,
+// abono ni signos negativos. Si no cuadra con CxP − anticipo vigente, o si la aritmética del recuadro no da el saldo final al centavo,
+// se avisa con la diferencia y no se puede exportar (PDF ni WhatsApp).
 
 const VERDE = '#1a7f37';
 const ROJO = '#c62828';
@@ -27,19 +29,24 @@ function textoSaldo(saldo) {
   return { ...s, linea: s.clave === 'a_mano' ? 'Estamos a mano' : `${s.texto} ${moneda(s.monto)}` };
 }
 
-function descripcionMovimiento(m) {
-  if (m.tipo === 'pago') return m.etiqueta;
-  if (m.saldoInicial) return 'Saldo anterior';
-  return `Entregaste ${kgTexto(m.kg)}${m.ticket ? ` · ticket ${m.ticket}` : ''}${m.material ? ` · ${m.material}` : ''}`;
+// Celdas Ticket y Material de un renglón de la tabla. Material: nombre del material, «Te pagamos» / «Te adelantamos» o «Saldo anterior».
+function celdasMovimiento(m) {
+  if (m.tipo === 'pago') return { ticket: '', material: m.etiqueta };
+  if (m.saldoInicial) return { ticket: '', material: 'Saldo anterior' };
+  return { ticket: String(m.ticket || ''), material: m.material || '' };
 }
 
-function encabezadoSaldoFinal(estado) {
-  return estado.esSaldoDeHoy ? 'HOY' : `AL ${fecha(estado.hasta)}`;
+function descripcionMovimiento(m) {
+  const c = celdasMovimiento(m);
+  return [c.ticket, c.material].filter(Boolean).join(' ');
+}
+
+function lineasRecuadro(estado) {
+  return A().lineasRecuadroEstadoCuenta(estado, moneda, kgTexto, fecha);
 }
 
 function lineaSaldoFinal(estado) {
-  const s = A().textoSaldoProveedor(estado.saldoFinal);
-  return s.clave === 'a_mano' ? `${encabezadoSaldoFinal(estado)} ESTAMOS A MANO` : `${encabezadoSaldoFinal(estado)} ${s.texto.toUpperCase()} ${moneda(s.monto)}`;
+  return lineasRecuadro(estado).find((l) => l.tipo === 'resultado').izquierda;
 }
 
 function lineaSaldoInicial(estado) {
@@ -55,7 +62,8 @@ function textoWhatsApp(estado) {
 
 // Todo el texto que se exporta (pantalla, PDF y WhatsApp) pasa por este filtro antes de salir.
 function palabraProhibidaEnExportacion(estado) {
-  const textos = [lineaSaldoInicial(estado), lineaSaldoFinal(estado), textoWhatsApp(estado),
+  const textos = [lineaSaldoInicial(estado), textoWhatsApp(estado),
+    ...lineasRecuadro(estado).map((l) => `${l.izquierda} ${l.derecha}`),
     ...estado.movimientos.map((m) => `${descripcionMovimiento(m)} ${textoSaldo(m.saldo).linea}`)];
   return textos.map((t) => A().contienePalabraProhibida(t)).find(Boolean) || '';
 }
@@ -107,6 +115,21 @@ function construirVista(estado) {
     alerta.textContent = `No cuadra: este estado de cuenta da ${textoSaldo(estado.cuadre.calculado).linea}, pero CxP dice ${moneda(estado.cuadre.saldoCxP)} por pagar menos ${moneda(estado.cuadre.anticipoVigente)} de anticipo vigente (${textoSaldo(estado.cuadre.esperado).linea}). Diferencia: ${moneda(Math.abs(estado.cuadre.diferencia))}. No se puede exportar hasta corregirlo.`;
     cont.appendChild(alerta);
   }
+  const recuadroDatos = estado.recuadro;
+  if (recuadroDatos && !recuadroDatos.cuadre.cuadra) {
+    const alerta = document.createElement('div');
+    alerta.className = 'ecs-alerta-cuadre ecs-alerta-recuadro';
+    alerta.style.cssText = `border:2px solid ${ROJO};background:#fdecea;color:${ROJO};padding:0.75rem;border-radius:8px;margin-bottom:0.75rem;font-weight:600`;
+    alerta.textContent = `No cuadra el recuadro: lo entregado y lo pagado dan ${textoSaldo(recuadroDatos.cuadre.calculado).linea}, pero el saldo final es ${textoSaldo(recuadroDatos.cuadre.saldoFinal).linea}. Diferencia: ${moneda(Math.abs(recuadroDatos.cuadre.diferencia))}. No se puede exportar hasta corregirlo.`;
+    cont.appendChild(alerta);
+  }
+  if (recuadroDatos && recuadroDatos.ticketsSinPrecio.length) {
+    const aviso = document.createElement('div');
+    aviso.className = 'ecs-aviso-sin-precio';
+    aviso.style.cssText = 'border:1px solid #e69500;background:#fff6e0;padding:0.6rem;border-radius:8px;margin-bottom:0.75rem';
+    aviso.textContent = `Tickets sin precio guardado (se usó importe entre kg): ${recuadroDatos.ticketsSinPrecio.map((x) => `${x.ticket || 'sin número'} ${x.material} ${moneda(x.precio)}/kg`).join(' · ')}`;
+    cont.appendChild(aviso);
+  }
 
   const inicio = document.createElement('p');
   inicio.className = 'ecs-saldo-inicial';
@@ -117,21 +140,23 @@ function construirVista(estado) {
   const tabla = document.createElement('table');
   tabla.className = 'tabla-destaraje ecs-tabla';
   tabla.style.fontSize = '1.05rem';
-  tabla.innerHTML = '<thead><tr><th>Fecha</th><th>Movimiento</th><th>Importe</th><th>Cómo vamos</th></tr></thead>';
+  tabla.innerHTML = '<thead><tr><th>Fecha</th><th>Ticket</th><th>Material</th><th>Importe</th><th>Cómo vamos</th></tr></thead>';
   const tbody = document.createElement('tbody');
   if (estado.movimientos.length === 0) {
     const fila = document.createElement('tr');
-    fila.innerHTML = '<td colspan="4">Sin movimientos en este periodo</td>';
+    fila.innerHTML = '<td colspan="5">Sin movimientos en este periodo</td>';
     tbody.appendChild(fila);
   }
   estado.movimientos.forEach((m) => {
     const fila = document.createElement('tr');
     fila.className = m.tipo === 'pago' ? 'ecs-fila-pago' : 'ecs-fila-entrega';
     const saldo = textoSaldo(m.saldo);
-    [fecha(m.fecha), descripcionMovimiento(m), moneda(m.importe), saldo.linea].forEach((valor, i) => {
+    const celdas = celdasMovimiento(m);
+    [fecha(m.fecha), celdas.ticket, celdas.material, moneda(m.importe), saldo.linea].forEach((valor, i) => {
       const celda = document.createElement('td');
       celda.textContent = valor;
-      if (i === 3) { celda.style.color = colorSaldo(saldo.clave); celda.style.fontWeight = '600'; }
+      if (i === 3) celda.style.textAlign = 'right';
+      if (i === 4) { celda.style.color = colorSaldo(saldo.clave); celda.style.fontWeight = '600'; }
       fila.appendChild(celda);
     });
     tbody.appendChild(fila);
@@ -146,16 +171,31 @@ function construirVista(estado) {
   const recuadro = document.createElement('div');
   recuadro.className = 'ecs-recuadro-final';
   recuadro.style.cssText = `border:3px solid ${colorSaldo(final.clave)};border-radius:10px;padding:1rem;margin-top:1rem;font-size:1.15rem;line-height:1.7`;
-  const lineas = [
-    `Entregaste ${kgTexto(estado.totales.kg)} por ${moneda(estado.totales.importeEntregado)}`,
-    `Te pagamos ${moneda(estado.totales.dineroRecibido)}`
-  ];
-  lineas.forEach((t) => { const p = document.createElement('div'); p.textContent = t; recuadro.appendChild(p); });
-  const grande = document.createElement('div');
-  grande.className = 'ecs-saldo-final';
-  grande.style.cssText = `font-size:1.8rem;font-weight:800;color:${colorSaldo(final.clave)};margin-top:0.4rem`;
-  grande.textContent = lineaSaldoFinal(estado);
-  recuadro.appendChild(grande);
+  lineasRecuadro(estado).forEach((l) => {
+    if (l.tipo === 'resultado') {
+      const grande = document.createElement('div');
+      grande.className = 'ecs-saldo-final';
+      grande.style.cssText = `font-size:1.8rem;font-weight:800;color:${colorSaldo(final.clave)};margin-top:0.4rem`;
+      grande.textContent = l.izquierda;
+      recuadro.appendChild(grande);
+      return;
+    }
+    const fila = document.createElement('div');
+    fila.className = `ecs-recuadro-${l.tipo}`;
+    fila.style.cssText = 'display:flex;justify-content:space-between;gap:1rem';
+    if (l.tipo === 'titulo') fila.style.cssText += ';font-weight:800;letter-spacing:0.05em';
+    if (l.tipo === 'total') fila.style.cssText += ';font-weight:700;border-top:1px solid #ccc;margin-top:0.2rem';
+    if (l.tipo === 'entrega') fila.style.cssText += ';padding-left:0.75rem';
+    const izq = document.createElement('span');
+    izq.textContent = l.izquierda;
+    const der = document.createElement('span');
+    der.textContent = l.derecha;
+    der.style.whiteSpace = 'nowrap';
+    if (l.clave) izq.style.color = colorSaldo(l.clave);
+    fila.appendChild(izq);
+    fila.appendChild(der);
+    recuadro.appendChild(fila);
+  });
   cont.appendChild(recuadro);
   return cont;
 }
@@ -169,9 +209,7 @@ function sumarDia(fechaISO, dias) {
 // ── PDF: una hoja con logo, letra grande y Firma de conformidad; segunda hoja opcional con el detalle de tickets ─────────────
 
 async function generarPDF(estado, conDetalle) {
-  if (!estado.cuadre.cuadra) throw new Error('El estado de cuenta no cuadra con CxP: no se puede exportar.');
-  const prohibida = palabraProhibidaEnExportacion(estado);
-  if (prohibida) throw new Error(`El texto contiene una palabra no permitida (${prohibida}).`);
+  validarExportacion(estado);
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF();
   const ancho = pdf.internal.pageSize.getWidth();
@@ -206,13 +244,13 @@ async function generarPDF(estado, conDetalle) {
   const tamano = filas <= 10 ? 13 : (filas <= 18 ? 11 : (filas <= 28 ? 9 : 7));
   pdf.autoTable({
     startY: y,
-    head: [['Fecha', 'Movimiento', 'Importe', 'Cómo vamos']],
-    body: estado.movimientos.map((m) => [fecha(m.fecha), descripcionMovimiento(m), moneda(m.importe), textoSaldo(m.saldo).linea]),
+    head: [['Fecha', 'Ticket', 'Material', 'Importe', 'Cómo vamos']],
+    body: estado.movimientos.map((m) => { const c = celdasMovimiento(m); return [fecha(m.fecha), c.ticket, c.material, moneda(m.importe), textoSaldo(m.saldo).linea]; }),
     styles: { fontSize: tamano, cellPadding: tamano >= 11 ? 2.2 : 1.2 },
     headStyles: { fillColor: marca, fontSize: tamano },
-    columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right', fontStyle: 'bold' } },
+    columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right', fontStyle: 'bold' } },
     didParseCell: (dato) => {
-      if (dato.section !== 'body' || dato.column.index !== 3) return;
+      if (dato.section !== 'body' || dato.column.index !== 4) return;
       const m = estado.movimientos[dato.row.index];
       dato.cell.styles.textColor = COLOR_PDF[A().textoSaldoProveedor(m.saldo).clave];
     },
@@ -221,19 +259,31 @@ async function generarPDF(estado, conDetalle) {
   y = pdf.lastAutoTable.finalY + 8;
 
   const final = A().textoSaldoProveedor(estado.saldoFinal);
-  const altoRecuadro = 38;
-  if (y + altoRecuadro + 30 > alto) y = Math.max(44, alto - altoRecuadro - 30);
+  const lineas = lineasRecuadro(estado);
+  const renglones = lineas.filter((l) => l.tipo !== 'resultado');
+  const paso = renglones.length > 10 ? 5.5 : 7;
+  const altoRecuadro = 8 + renglones.length * paso + 16;
+  if (y + altoRecuadro + 30 > alto) {
+    pdf.addPage();
+    y = 20;
+  }
   pdf.setDrawColor(...COLOR_PDF[final.clave]);
   pdf.setLineWidth(1);
   pdf.rect(14, y, ancho - 28, altoRecuadro);
-  pdf.setFontSize(13);
-  pdf.setFont('helvetica', 'normal');
-  pdf.text(`Entregaste ${kgTexto(estado.totales.kg)} por ${moneda(estado.totales.importeEntregado)}`, 19, y + 9);
-  pdf.text(`Te pagamos ${moneda(estado.totales.dineroRecibido)}`, 19, y + 17);
+  let yLinea = y + 8;
+  renglones.forEach((l) => {
+    pdf.setFont('helvetica', l.tipo === 'titulo' || l.tipo === 'total' ? 'bold' : 'normal');
+    pdf.setFontSize(renglones.length > 10 ? 11 : 13);
+    if (l.clave) pdf.setTextColor(...COLOR_PDF[l.clave]);
+    pdf.text(l.izquierda, l.tipo === 'entrega' ? 23 : 19, yLinea);
+    pdf.setTextColor(0, 0, 0);
+    if (l.derecha) pdf.text(l.derecha, ancho - 19, yLinea, { align: 'right' });
+    yLinea += paso;
+  });
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(20);
   pdf.setTextColor(...COLOR_PDF[final.clave]);
-  pdf.text(lineaSaldoFinal(estado), 19, y + 31);
+  pdf.text(lineaSaldoFinal(estado), 19, yLinea + 6);
   pdf.setTextColor(0, 0, 0);
 
   const yFirma = alto - 20;
@@ -269,10 +319,16 @@ async function generarPDF(estado, conDetalle) {
   return pdf;
 }
 
-async function copiarWhatsApp(estado) {
+// PDF y WhatsApp: solo si cuadra con CxP, si el recuadro cuadra al centavo y sin palabras prohibidas.
+function validarExportacion(estado) {
   if (!estado.cuadre.cuadra) throw new Error('El estado de cuenta no cuadra con CxP: no se puede exportar.');
+  if (estado.recuadro && !estado.recuadro.cuadre.cuadra) throw new Error('El recuadro no cuadra con el saldo final: no se puede exportar.');
   const prohibida = palabraProhibidaEnExportacion(estado);
   if (prohibida) throw new Error(`El texto contiene una palabra no permitida (${prohibida}).`);
+}
+
+async function copiarWhatsApp(estado) {
+  validarExportacion(estado);
   const texto = textoWhatsApp(estado);
   if (navigator.clipboard && navigator.clipboard.writeText) {
     await navigator.clipboard.writeText(texto);
@@ -349,9 +405,10 @@ async function refrescar() {
   estadoActual = calcularEstado({ proveedor, periodo, desde: overlay.querySelector('#ecs-desde').value, hasta: overlay.querySelector('#ecs-hasta').value, recibos });
   contenido.innerHTML = '';
   contenido.appendChild(construirVista(estadoActual));
+  const exportable = estadoActual.exportable !== false && estadoActual.cuadre.cuadra;
   botones.forEach((b) => {
-    b.disabled = !estadoActual.cuadre.cuadra;
-    b.title = estadoActual.cuadre.cuadra ? '' : 'No cuadra con CxP: no se puede exportar';
+    b.disabled = !exportable;
+    b.title = exportable ? '' : 'No cuadra: no se puede exportar';
   });
 }
 
@@ -387,7 +444,7 @@ function crearBoton(proveedor) {
 }
 
 window.EVE_ESTADO_CUENTA_SENCILLO = {
-  abrir, crearBoton, calcularEstado, construirVista, generarPDF, copiarWhatsApp, textoWhatsApp, descripcionMovimiento,
+  abrir, crearBoton, calcularEstado, construirVista, generarPDF, copiarWhatsApp, textoWhatsApp, descripcionMovimiento, celdasMovimiento, lineasRecuadro,
   lineaSaldoFinal, lineaSaldoInicial, palabraProhibidaEnExportacion
 };
 

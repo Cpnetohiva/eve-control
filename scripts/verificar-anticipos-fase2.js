@@ -154,7 +154,7 @@ caso('Periodo con movimientos posteriores: el saldo dice «Al ...» en lugar de 
   afirmar(texto.split('\n').pop().startsWith('AL 2026-12-06'), `última línea: ${texto.split('\n').pop()}`);
 });
 
-caso('WhatsApp: máximo 6 líneas, sin palabras prohibidas ni signos negativos', (w) => {
+caso('WhatsApp: recuadro completo (sin límite de líneas), sin palabras prohibidas; «Más» y «Menos» permitidos', (w) => {
   const A = w.EVE_ANTICIPOS;
   const e = escenario();
   const formatos = [w.formatearMoneda, (kg) => `${Number(kg).toLocaleString('es-MX')} kg`, w.formatearFecha];
@@ -164,13 +164,14 @@ caso('WhatsApp: máximo 6 líneas, sin palabras prohibidas ni signos negativos',
     A.textoWhatsAppEstadoCuenta(A.estadoCuentaProveedor({ ...e, proveedor: 'PEDRO', desde: '2026-12-01', hasta: '2026-12-13', hoy: '2026-12-17' }), ...formatos)
   ];
   textos.forEach((t) => {
-    afirmar(t.split('\n').length <= 6, `más de 6 líneas: ${t}`);
+    afirmar(t.includes('\nENTREGASTE\n') && /\nMenos lo que te pagamos \.\.\.\. /.test(t), `recuadro completo: ${t}`);
     igual(A.contienePalabraProhibida(t), '', `palabra prohibida en: ${t}`);
   });
   afirmar(textos[0].includes('HOY TE DEBEMOS $2,800.00'), `JUANA: ${textos[0]}`);
   afirmar(textos[2].includes('NOS DEBES $3,000.00'), `PEDRO: ${textos[2]}`);
   igual(A.contienePalabraProhibida('Saldo a favor aplicado'), 'saldo a favor', 'detecta palabras prohibidas');
   igual(A.contienePalabraProhibida('Total -$5.00'), 'signo negativo', 'detecta signos negativos');
+  igual(A.contienePalabraProhibida('Menos lo que nos debías .... $21,763.00\nMás lo que te debíamos .... $2,800.00'), '', 'Más y Menos permitidos');
 });
 
 caso('¿Dónde está el dinero? diciembre: identidad en centavos, anticipos vivos y anticipo final = saldo a favor de CxP', (w) => {

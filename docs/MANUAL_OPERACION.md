@@ -2634,19 +2634,24 @@ El Flujo sigue **sin IVA**: si un ticket del recibo llevaba IVA, la línea del F
 
 ### 18.6 Estado de cuenta sencillo del proveedor (CxP)
 
-Es un estado de cuenta para enseñarle o mandarle al proveedor. El botón **Estado de cuenta sencillo** está en la tarjeta de cada proveedor, junto a las exportaciones del estado de cuenta de siempre, que no cambió.
+Es un estado de cuenta para enseñarle o mandarle al proveedor. El botón **Estado de cuenta sencillo** está arriba en la tarjeta de cada proveedor, junto a Ver Detalle y Registrar Pago, en todas las pestañas. El estado de cuenta de siempre no cambió.
 
 - Se elige el proveedor y el periodo: Esta semana (por defecto), Semana pasada, Este mes, Mes pasado o Personalizado.
 - Arriba dice cómo estábamos al inicio, con todo el historial hasta el día anterior.
-- Solo hay dos tipos de renglón, por fecha, y cada uno dice "cómo vamos":
-  - **Entregaste X kg**: el importe completo del ticket.
-  - **Te pagamos** o **Te adelantamos**: el Dinero entregado.
+- La tabla tiene las columnas **Fecha, Ticket, Material, Importe y Cómo vamos**, en orden de fecha:
+  - **Ticket entregado**: número de ticket, material e importe completo del ticket.
+  - **Dinero**: sin ticket; en Material dice **Te pagamos** o **Te adelantamos**, con el Dinero entregado.
 - Los usos de anticipo no aparecen, porque no hubo dinero nuevo.
 - **Te debemos** sale en verde y **Nos debes** en rojo. Nunca salen las palabras saldo a favor, aplicado, liquidado ni abono, ni signos negativos.
-- El recuadro final grande trae los kg e importe entregados, el dinero recibido y **HOY TE DEBEMOS** o **HOY NOS DEBES**. Si el periodo termina antes y hay movimientos después, dice "AL dd/mm/aaaa".
-- **Cuadre**: el saldo final tiene que ser igual a lo que el proveedor tiene por cobrar en CxP menos su anticipo vigente. Si no cuadra, sale una alerta roja con la diferencia y **no se puede exportar** hasta corregirlo.
+- El recuadro final va siempre en este orden:
+  - **ENTREGASTE**: un renglón por material y precio por kg, de mayor a menor importe (por ejemplo, `5,680 kg MIXTO a $8.00 .... $45,440.00`). Si un material tuvo dos precios en el periodo, salen dos renglones. Después, **Total entregado (N kg)**.
+  - **Más lo que te debíamos** o **Menos lo que nos debías**, según cómo se empezó el periodo. Si se empezó a mano, este renglón no sale.
+  - **Menos lo que te pagamos**, aunque sea $0.00.
+  - El resultado en grande: **HOY TE DEBEMOS** o **HOY NOS DEBES**. Si hay movimientos después del periodo, dice "AL dd/mm/aaaa".
+- El precio por kg es el del ticket. Si un ticket no tiene precio guardado, se calcula como importe entre kg y la pantalla lo avisa.
+- **Cuadre**: el saldo final tiene que ser igual a lo que el proveedor tiene por cobrar en CxP menos su anticipo vigente, y la suma del recuadro tiene que dar ese saldo al centavo. Si algo no cuadra, sale una alerta roja con la diferencia y **no se puede exportar** hasta corregirlo.
 - **Exportar PDF**: una hoja con logo, letra grande y línea de **Firma de conformidad**. La casilla "Agregar hoja con detalle de tickets" agrega una segunda hoja.
-- **Copiar texto para WhatsApp**: un resumen de máximo 6 líneas, listo para pegar.
+- **Copiar texto para WhatsApp**: el mismo contenido del recuadro final (proveedor, periodo, ENTREGASTE por material, total, saldo inicial, lo que te pagamos y el resultado), listo para pegar.
 
 ### 18.7 ¿Dónde está el dinero? (Finanzas)
 
