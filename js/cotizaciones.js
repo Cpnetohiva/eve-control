@@ -1198,6 +1198,26 @@ function renderCotizaciones(container) {
   container.innerHTML = '';
   const encabezado = crearElemento('div', 'cot-encabezado');
   encabezado.appendChild(crearElemento('h2', 'cot-titulo', 'Cotizaciones'));
+  // Vista para captura: la lista en pantalla (con los filtros puestos), sin botones de acción, con el conteo y el total por estado.
+  encabezado.appendChild(window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-cotizaciones', alAbrir: () => {
+    const visibles = filtrarCotizaciones(window.EVE.cotizaciones || [], filtros);
+    const porEstado = new Map();
+    visibles.forEach((d) => {
+      const actual = porEstado.get(d.estado) || { cantidad: 0, total: 0 };
+      porEstado.set(d.estado, { cantidad: actual.cantidad + 1, total: actual.total + (Number(d.totales && d.totales.total) || 0) });
+    });
+    const extras = [filtros.cliente && `Cliente: ${filtros.cliente}`, filtros.estado && `Estado: ${filtros.estado}`].filter(Boolean);
+    window.VistaCaptura.abrirDesdeTabla(zonaLista.querySelector('table'), {
+      titulo: 'Cotizaciones',
+      periodo: [window.VistaCaptura.etiquetaPeriodo('todos', filtros), ...extras].join(' · '),
+      kpis: visibles.length > 0 ? [{ label: 'Cotizaciones', valor: visibles.length.toLocaleString('es-MX') }] : undefined,
+      resumenTitulo: 'Por estado',
+      resumenFilas: visibles.length > 0 ? Array.from(porEstado.entries()).map(([estado, r]) => ({ label: estado, valor: `${r.cantidad} · ${window.formatearMoneda(r.total)}` })) : undefined,
+      resumenEtiquetaLabel: 'Estado',
+      resumenEtiquetaValor: 'Cantidad · Total',
+      vacioMensaje: 'Sin cotizaciones con estos filtros'
+    });
+  } }));
   const zonaFormulario = document.createElement('div');
   const zonaResumen = document.createElement('div');
   const zonaLista = document.createElement('div');

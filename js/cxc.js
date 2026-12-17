@@ -1835,9 +1835,11 @@ const COLUMNAS_CAPTURA_CXC = [
 function construirEtiquetaPeriodoCapturaCxC() {
   const periodoActivo = obtenerPeriodoActivoInfo();
   if (!periodoActivo) return 'Todos';
-  const rango = periodoActivo.desde === periodoActivo.hasta
+  // Este Mes no tiene tope superior en el rango de CxC: en el encabezado se muestra hasta hoy.
+  const hasta = periodoActivo.hasta || window.obtenerFechaMexico();
+  const rango = periodoActivo.desde === hasta
     ? window.formatearFecha(periodoActivo.desde)
-    : `${window.formatearFecha(periodoActivo.desde)} al ${window.formatearFecha(periodoActivo.hasta)}`;
+    : `${window.formatearFecha(periodoActivo.desde)} al ${window.formatearFecha(hasta)}`;
   return `${periodoActivo.nombre} · ${rango}`;
 }
 
@@ -1893,8 +1895,8 @@ function abrirVistaCapturaCxCTodosPersonalizado() {
   const { total: totalGeneral } = calcularTotalPorCobrarGeneral();
 
   window.VistaCaptura.abrir({
-    titulo: 'CxC · Todos (Personalizado)',
-    periodo: construirEtiquetaDiaORangoCxC(filtrosTodos.desde, filtrosTodos.hasta),
+    titulo: tabTodos === 'personalizado' ? 'CxC · Todos (Personalizado)' : 'CxC · Todos',
+    periodo: hayFiltroFechaActivoCxCTodos() ? construirEtiquetaDiaORangoCxC(filtrosTodos.desde, filtrosTodos.hasta) : window.VistaCaptura.etiquetaPeriodo(tabTodos, filtrosTodos),
     kpis: [
       { label: 'Total del periodo', valor: window.formatearMoneda(totalPeriodo) },
       { label: 'Total por Cobrar General', valor: window.formatearMoneda(totalGeneral) }
@@ -1905,19 +1907,10 @@ function abrirVistaCapturaCxCTodosPersonalizado() {
   });
 }
 
+// Visible en Por Cliente y en todas las pestañas de Todos (sin resultados, la vista muestra su mensaje de vacío).
 function actualizarVisibilidadBotonCapturaCxC() {
   const boton = document.getElementById('btn-vista-captura-cxc');
-  if (!boton) return;
-  if (vistaActiva === 'clientes') {
-    boton.style.display = '';
-    return;
-  }
-  if (vistaActiva === 'todos' && hayFiltroFechaActivoCxCTodos()) {
-    const hayGrupos = agregarPorClienteCxC(cuentasDeVistaTodos()).some((g) => g.saldo > 0);
-    boton.style.display = hayGrupos ? '' : 'none';
-    return;
-  }
-  boton.style.display = 'none';
+  if (boton) boton.style.display = '';
 }
 
 function renderCxC(container) {

@@ -635,7 +635,9 @@ function renderizarVista() {
 // de recalcular filtros o rangos de fecha por separado.
 
 const NOMBRES_TAB_CAPTURA = { hoy: 'Hoy', semana: 'Esta Semana', todos: 'Todos' };
+// Pestañas sin etiqueta propia (Este Mes, Últimos 30 días y Todos sin fechas): la del componente común.
 function construirEtiquetaPeriodoCaptura(tabId) {
+  if (tabId === 'mes' || tabId === 'ultimos30') return window.VistaCaptura.etiquetaPeriodo(tabId, filtros);
   const { desde, hasta } = window.obtenerRangoYEtiqueta(tabId, filtros);
   const nombreTab = NOMBRES_TAB_CAPTURA[tabId] || '';
   // Todos puede no tener rango (Desde/Hasta vacíos) o tenerlo abierto de un lado.
@@ -703,15 +705,10 @@ function abrirVistaCaptura(opciones) {
 
 // Visible en Hoy/Esta Semana/Todos; además, si el buscador global resolvió una
 // búsqueda por fecha (busquedaFechaActiva), visible mientras esa fecha tenga registros.
-function actualizarVisibilidadBotonCaptura(destarajeActual) {
+// Visible en todas las pestañas y en la búsqueda por fecha (sin registros, la vista muestra su mensaje de vacío).
+function actualizarVisibilidadBotonCaptura() {
   const boton = document.getElementById('btn-vista-captura');
-  if (!boton) return;
-  if (busquedaFechaActiva) {
-    const registros = destarajeActual || obtenerRegistrosParaTab();
-    boton.style.display = registros.length > 0 ? '' : 'none';
-    return;
-  }
-  boton.style.display = (tabActiva === 'hoy' || tabActiva === 'semana' || tabActiva === 'todos') ? '' : 'none';
+  if (boton) boton.style.display = '';
 }
 
 function crearBotonesExportar() {

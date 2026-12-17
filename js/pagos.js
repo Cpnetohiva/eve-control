@@ -1350,7 +1350,9 @@ const COLUMNAS_CAPTURA_PAGOS = [
   }
 ];
 
+// Pestañas sin etiqueta propia (Este Mes, Últimos 30 días y Todos sin fechas): la del componente común.
 function construirEtiquetaPeriodoCapturaPagos(tabId) {
+  if (tabId !== 'hoy' && tabId !== 'semana' && !hayFiltroFechaActivoPagos()) return window.VistaCaptura.etiquetaPeriodo(tabId, filtros);
   const { desde, hasta } = window.obtenerRangoYEtiqueta(tabId, filtros);
   if (tabId === 'todos') {
     return construirEtiquetaDiaORango(desde, hasta);
@@ -1409,19 +1411,10 @@ function abrirVistaCapturaPagos() {
   });
 }
 
+// Visible en todas las pestañas (sin registros, la vista muestra su mensaje de vacío).
 function actualizarVisibilidadBotonCapturaPagos() {
   const boton = document.getElementById('btn-vista-captura-pagos');
-  if (!boton) return;
-  if (tabActiva === 'hoy' || tabActiva === 'semana') {
-    boton.style.display = '';
-    return;
-  }
-  if (tabActiva === 'todos') {
-    const hayResultados = obtenerRegistrosParaTab().length > 0;
-    boton.style.display = (hayFiltroFechaActivoPagos() && hayResultados) ? '' : 'none';
-    return;
-  }
-  boton.style.display = 'none';
+  if (boton) boton.style.display = '';
 }
 
 function crearBotonesExportar() {

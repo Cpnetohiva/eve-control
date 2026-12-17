@@ -632,7 +632,8 @@ function construirPeriodoCapturaRecibosPago(filtros) {
   if (filtros.proveedor) {
     partes.push(`Proveedor: ${filtros.proveedor}`);
   }
-  return partes.length > 0 ? partes.join(' · ') : undefined;
+  // Personalizado sin fechas = todo el historial.
+  return partes.length > 0 ? partes.join(' · ') : 'Todos';
 }
 
 const COLUMNAS_CAPTURA_RECIBOS_PAGO = [
@@ -686,14 +687,14 @@ function abrirVistaCapturaRecibosPago() {
     filas: (hayRecibos && !sinTabla) ? recibos : undefined,
     sinTabla: hayRecibos && sinTabla,
     notaSinTabla: 'Lista completa disponible en pantalla',
-    vacioMensaje: 'Sin recibos de pago registrados'
+    vacioMensaje: 'Sin recibos de pago en este periodo'
   });
 }
 
+// Visible en todos los periodos (sin recibos, la vista muestra su mensaje de vacío).
 function actualizarVisibilidadBotonCapturaRecibosPago() {
   const boton = document.getElementById('btn-vista-captura-recibos-pago');
-  if (!boton) return;
-  boton.style.display = recibosPagoActuales.length > 0 ? '' : 'none';
+  if (boton) boton.style.display = '';
 }
 
 function renderRecibosPago(container) {

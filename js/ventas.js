@@ -1300,7 +1300,9 @@ const COLUMNAS_CAPTURA_VENTAS = [
   }
 ];
 
+// Pestañas sin etiqueta propia (Este Mes, Últimos 30 días y Todos sin fechas): la del componente común.
 function construirEtiquetaPeriodoCapturaVentas(tabId) {
+  if (tabId !== 'hoy' && tabId !== 'semana' && !hayFiltroFechaActivoVentas()) return window.VistaCaptura.etiquetaPeriodo(tabId, filtros);
   const { desde, hasta } = window.obtenerRangoYEtiqueta(tabId, filtros);
   if (tabId === 'todas') {
     return construirEtiquetaDiaORangoVentas(desde, hasta);
@@ -1401,19 +1403,10 @@ function abrirVistaCapturaVentas() {
   });
 }
 
+// Visible en todas las pestañas (sin ventas, la vista muestra su mensaje de vacío).
 function actualizarVisibilidadBotonCapturaVentas() {
   const boton = document.getElementById('btn-vista-captura-ventas');
-  if (!boton) return;
-  if (tabActiva === 'hoy' || tabActiva === 'semana') {
-    boton.style.display = '';
-    return;
-  }
-  if (tabActiva === 'todas') {
-    const hayResultados = obtenerVentasParaTab().length > 0;
-    boton.style.display = (hayFiltroFechaActivoVentas() && hayResultados) ? '' : 'none';
-    return;
-  }
-  boton.style.display = 'none';
+  if (boton) boton.style.display = '';
 }
 
 // ── Exportaciones ────────────────────────────────────────────────────────

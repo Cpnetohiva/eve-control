@@ -21,7 +21,7 @@ caso('ningún módulo crea el botón a mano: todos usan VistaCaptura.crearBoton'
   const aMano = archivos.filter((f) => /textContent = 'Vista para captura'|\('Vista para captura',/.test(leer(`js/${f}`)));
   igual(aMano, [], 'archivos que arman el botón por su cuenta');
   const conBoton = archivos.filter((f) => leer(`js/${f}`).includes('VistaCaptura.crearBoton('));
-  igual(conBoton.sort(), ['cobros.js', 'cxc.js', 'cxp.js', 'destaraje.js', 'flujo.js', 'gastos.js', 'pagos.js', 'precios.js', 'recibos-pago.js', 'rendimientos.js', 'ventas.js'], 'módulos con el botón común');
+  igual(conBoton.sort(), ['cobros.js', 'cotizaciones.js', 'cxc.js', 'cxp.js', 'destaraje.js', 'flujo.js', 'gastos.js', 'ordenescompra.js', 'pagos.js', 'precios.js', 'recibos-pago.js', 'recibosdinero.js', 'rendimientos.js', 'ventas.js'], 'módulos con el botón común');
 });
 
 async function pagina(browser) {

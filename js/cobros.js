@@ -534,27 +534,13 @@ function abrirVistaCapturaCobros() {
 }
 
 function etiquetaPeriodoCapturaCobros() {
-  const nombres = { hoy: 'Hoy', semana: 'Esta Semana', mes: 'Este Mes', ultimos30: 'Últimos 30 días', todos: 'Todos' };
-  // En Todos el rango sale de los filtros (puede venir solo Desde o solo Hasta).
-  const { desde, hasta } = tabActiva === 'todos' ? filtros : window.obtenerRangoYEtiqueta(tabActiva, filtros);
-  if (!desde && !hasta) return nombres[tabActiva];
-  if (tabActiva === 'todos') return desde && hasta && desde !== hasta ? `Del ${window.formatearFecha(desde)} al ${window.formatearFecha(hasta)}` : `Día ${window.formatearFecha(desde || hasta)}`;
-  return `${nombres[tabActiva]} · ${desde === hasta ? window.formatearFecha(desde) : `${window.formatearFecha(desde)} al ${window.formatearFecha(hasta)}`}`;
+  return window.VistaCaptura.etiquetaPeriodo(tabActiva, filtros);
 }
 
+// Visible en todas las pestañas (sin cobros, la vista muestra su mensaje de vacío).
 function actualizarVisibilidadBotonCapturaCobros() {
   const boton = document.getElementById('btn-vista-captura-cobros');
-  if (!boton) return;
-  if (tabActiva === 'hoy' || tabActiva === 'semana') {
-    boton.style.display = '';
-    return;
-  }
-  if (tabActiva === 'todos') {
-    const hayResultados = obtenerRegistrosParaTab().length > 0;
-    boton.style.display = (Boolean(filtros.desde || filtros.hasta) && hayResultados) ? '' : 'none';
-    return;
-  }
-  boton.style.display = 'none';
+  if (boton) boton.style.display = '';
 }
 
 // Exportación agrupada por defecto (un renglón por cobro); con la opción marcada, cada cobro va seguido de sus folios.

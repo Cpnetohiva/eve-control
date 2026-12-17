@@ -4485,7 +4485,7 @@ function renderizarVistaActiva() {
   if (wrapperProveedores) wrapperProveedores.style.display = vistaActiva === 'proveedores' ? '' : 'none';
   if (wrapperTodos) wrapperTodos.style.display = vistaActiva === 'todos' ? '' : 'none';
   const botonCaptura = document.getElementById('btn-vista-captura-cxp');
-  if (botonCaptura) botonCaptura.style.display = vistaActiva === 'proveedores' ? '' : 'none';
+  if (botonCaptura) botonCaptura.style.display = '';
   if (vistaActiva === 'proveedores') {
     llenarVistaProveedores();
   } else {
@@ -4750,7 +4750,7 @@ function crearBarraExportarCxP() {
   div.appendChild(btnExportarDetalle);
 
   const btnCaptura = window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-cxp' });
-  btnCaptura.addEventListener('click', abrirVistaCapturaCxP);
+  btnCaptura.addEventListener('click', () => (vistaActiva === 'todos' ? abrirVistaCapturaCxPTodos() : abrirVistaCapturaCxP()));
   div.appendChild(btnCaptura);
 
   if (window.puedeEscribir('cxp')) {
@@ -4914,6 +4914,29 @@ function construirEtiquetaPeriodoCapturaCxP() {
     return `${periodoActivo.nombre} · ${rango}`;
   }
   return `${periodoActivo.nombre} · desde ${window.formatearFecha(periodoActivo.desde)}`;
+}
+
+// Todos (Esta Semana, Este Mes y Todos con filtros): la tabla de cuentas que está en pantalla, sin casillas ni acciones, con los
+// mismos totales del encabezado de la pestaña.
+function abrirVistaCapturaCxPTodos() {
+  const wrapper = document.getElementById('cxp-todos-tabla-wrapper');
+  const tabla = wrapper && wrapper.querySelector('table');
+  const filas = tabla ? tabla.querySelectorAll('tbody tr').length : 0;
+  const cuentas = tabTodos === 'semana' || tabTodos === 'mes'
+    ? window.EVE_CXP.filtrarCxP(cuentasVisiblesCxP(), calcularRangoPeriodoCxP(tabTodos))
+    : window.EVE_CXP.filtrarCxP(cuentasVisiblesCxP(), filtrosTodos);
+  const totales = cuentas.reduce((acc, c) => ({ total: acc.total + c.total, pagado: acc.pagado + c.pagado, saldo: acc.saldo + c.saldo }), { total: 0, pagado: 0, saldo: 0 });
+  window.VistaCaptura.abrirDesdeTabla(tabla, {
+    titulo: 'CxP · Todos',
+    periodo: window.VistaCaptura.etiquetaPeriodo(tabTodos, filtrosTodos),
+    kpis: filas > 0 ? [
+      { label: 'Cuentas', valor: cuentas.length.toLocaleString('es-MX') },
+      { label: 'Total acumulado', valor: window.formatearMoneda(totales.total) },
+      { label: 'Pagado', valor: window.formatearMoneda(totales.pagado) },
+      { label: 'Saldo pendiente', valor: window.formatearMoneda(totales.saldo) }
+    ] : undefined,
+    vacioMensaje: 'Sin cuentas en este periodo'
+  });
 }
 
 function abrirVistaCapturaCxP() {
