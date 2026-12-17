@@ -1,5 +1,5 @@
 // Dashboard Ejecutivo sin la pestaña Resumen: ya no existen su botón, su panel, rResumen() ni la gráfica de tendencia; la pestaña inicial es
-// el Reporte mensual y el orden es Reporte mensual, Materiales, Ventas, (Inventario), Por pagar, Por cobrar, (Punto de equilibrio).
+// el Reporte mensual y el orden es Reporte mensual, Materiales, Ventas, (Inventario), Por pagar, Dónde está el dinero, Por cobrar, (Punto de equilibrio).
 // calc() y todos los campos R.* no cambian: se compara contra el respaldo anterior (el último index.html.bakNN que todavía trae rResumen).
 // Sin navegador: extracción por texto de dashboard-ejecutivo/index.html y vm (mismo método que verificar-paridad-sin-iva.js).
 //
@@ -53,10 +53,10 @@ afirmar(!/<canvas id="chTend"/.test(html) && ![...html.matchAll(/chart\('(\w+)'/
 // ── 2. Pestañas: orden y pestaña inicial ──
 const nav = (html.match(/<nav id="nav">([\s\S]*?)<\/nav>/) || ['', ''])[1];
 const botones = [...nav.matchAll(/<button data-p="(\w+)"([^>]*)>/g)].map((m) => ({ p: m[1], on: /class="on"/.test(m[2]) }));
-afirmar(botones.map((b) => b.p).join(',') === 'reporte,materiales,ventas,inventario,cxp,cxc,pe', `2) orden de pestañas: Reporte mensual, Materiales, Ventas, (Inventario), Por pagar, Por cobrar, (Punto de equilibrio): ${botones.map((b) => b.p).join(',')}`);
+afirmar(botones.map((b) => b.p).join(',') === 'reporte,materiales,ventas,inventario,cxp,dinero,cxc,pe', `2) orden de pestañas: Reporte mensual, Materiales, Ventas, (Inventario), Por pagar, Por cobrar, (Punto de equilibrio): ${botones.map((b) => b.p).join(',')}`);
 afirmar(botones.filter((b) => b.on).map((b) => b.p).join() === 'reporte', '2) la única pestaña activa al abrir es Reporte mensual');
 const paneles = [...html.matchAll(/<section class="panel( on)?" id="p-(\w+)"/g)].map((m) => ({ id: m[2], on: !!m[1] }));
-afirmar(paneles.map((p) => p.id).join(',') === 'reporte,materiales,ventas,inventario,cxp,cxc,pe', '2) los paneles siguen el mismo orden: ' + paneles.map((p) => p.id).join(','));
+afirmar(paneles.map((p) => p.id).join(',') === 'reporte,materiales,ventas,inventario,cxp,dinero,cxc,pe', '2) los paneles siguen el mismo orden: ' + paneles.map((p) => p.id).join(','));
 afirmar(paneles.filter((p) => p.on).map((p) => p.id).join() === 'reporte', '2) el único panel visible al abrir es el Reporte mensual');
 afirmar(botones.every((b) => paneles.some((p) => p.id === b.p)), '2) cada botón tiene su panel');
 // Inventario y Punto de equilibrio siguen ocultos por sus banderas

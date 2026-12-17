@@ -1,0 +1,174 @@
+// Dashboard Ejecutivo de socios (../dashboard-ejecutivo/index.html, fuera de git) › Dónde está el dinero: mismas cifras que EVE Control.
+//
+// Dos páginas de Chromium (Playwright) con los mismos datos crudos de Firestore:
+//   - EVE Control: config.js, utils.js, anticipos-proveedor.js, flujo.js y donde-esta-dinero.js, con los datos unificados como en
+//     auth.js (alias de proveedor y documentos de proveedor fusionados) → EVE_DONDE_DINERO.calcularReporte;
+//   - Dashboard: config.js y anticipos-proveedor.js por <script src> (los mismos archivos) y el bloque «DÓNDE ESTÁ EL DINERO» del
+//     HTML real con sus ayudantes (num, fmt$2, esc, $) → dedCalcular y rDondeDinero, con los datos CRUDOS (alias sin unificar y el
+//     documento de proveedor duplicado), como los lee el dashboard.
+// Comprueba que el bloque principal, la comprobación con Flujo y los anticipos vivos son idénticos en varios periodos, que el dashboard
+// incluye el motor (no lo copia), lee recibos_pago y pinta la sección.
+//
+// Uso: node scripts/verificar-dashboard-donde-esta-dinero.js [ruta/index.html]   (código de salida 1 si algo falla)
+
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const { escenario } = require('./verificar-anticipos-fase2');
+
+const RAIZ = path.join(__dirname, '..');
+const HTML_RUTA = path.resolve(process.argv[2] || path.join(RAIZ, '..', 'dashboard-ejecutivo', 'index.html'));
+const HOY = '2026-12-17';
+
+const casos = [];
+const caso = (nombre, fn) => casos.push({ nombre, fn });
+const afirmar = (c, m) => { if (!c) throw new Error(m); };
+const igual = (real, esperado, m) => afirmar(JSON.stringify(real) === JSON.stringify(esperado), `${m}: esperado ${JSON.stringify(esperado)}, obtenido ${JSON.stringify(real)}`);
+
+if (!fs.existsSync(HTML_RUTA)) { console.error(`No existe ${HTML_RUTA}`); process.exit(1); }
+const html = fs.readFileSync(HTML_RUTA, 'utf8');
+
+function lineaQueEmpieza(prefijo) {
+  const linea = html.split('\n').find((l) => l.startsWith(prefijo));
+  if (!linea) throw new Error(`No se encontró «${prefijo}» en el dashboard`);
+  return linea;
+}
+function bloqueDondeDinero() {
+  const ini = html.indexOf('/* ---------- DÓNDE ESTÁ EL DINERO');
+  const fin = html.indexOf('/* ---------- NAV ---------- */');
+  if (ini < 0 || fin < ini) throw new Error('No se encontró el bloque DÓNDE ESTÁ EL DINERO en el dashboard');
+  return html.slice(ini, fin);
+}
+
+// Datos crudos: los del escenario, con pagos espejo de cada recibo, un recibo de LUIS con IVA, un alias (J.ENRIQUE) en recibos y pagos y
+// el saldo a favor de JOSE ENRIQUE repartido en dos documentos (uno con el alias) con un movimiento copiado en ambos.
+function datosCrudos() {
+  const e = escenario();
+  e.recibos.forEach((r) => {
+    e.pagos.push({ id: `p-${r.id}`, proveedor: r.proveedor, ticket: r.tickets[0].ticket, pagado: r.totalPago, iva: 0, fecha: r.fecha, origen: 'recibo_pendiente', grupoPagoId: r.grupoPagoId, fechaRegistro: `${r.fecha}T17:00:00.000Z` });
+    if (r.anticipo > 0) e.pagos.push({ id: `pa-${r.id}`, proveedor: r.proveedor, ticket: '', pagado: r.anticipo, fecha: r.fecha, origen: 'anticipo', grupoPagoId: r.grupoPagoId, fechaRegistro: `${r.fecha}T17:00:01.000Z` });
+  });
+  e.recibos.push({ id: 'r-luis', proveedor: 'LUIS', fecha: '2026-12-10', grupoPagoId: 'g-luis', timestamp: '2026-12-10T17:00:00.000Z', formaPago: 'efectivo', tickets: [{ ticket: '8001', monto: 1160 }], totalPago: 1160, anticipo: 0 });
+  e.pagos.push({ id: 'p-luis', proveedor: 'LUIS', ticket: '8001', pagado: 1160, iva: 160, fecha: '2026-12-10', origen: 'recibo_pendiente', grupoPagoId: 'g-luis', fechaRegistro: '2026-12-10T17:00:00.000Z' });
+  e.recibos.push({ id: 'r-je', proveedor: 'J.ENRIQUE', fecha: '2026-12-08', grupoPagoId: 'g-je', timestamp: '2026-12-08T17:00:00.000Z', formaPago: 'efectivo', tickets: [{ ticket: '7001', monto: 2500 }], totalPago: 2500, anticipo: 4000 });
+  e.pagos.push({ id: 'p-je', proveedor: 'J.ENRIQUE', ticket: '7001', pagado: 2500, iva: 0, fecha: '2026-12-08', origen: 'recibo_pendiente', grupoPagoId: 'g-je', fechaRegistro: '2026-12-08T17:00:00.000Z' });
+  e.pagos.push({ id: 'pa-je', proveedor: 'J.ENRIQUE', ticket: '', pagado: 4000, fecha: '2026-12-08', origen: 'anticipo', grupoPagoId: 'g-je', fechaRegistro: '2026-12-08T17:00:01.000Z' });
+  const movJE = { fecha: '2026-12-08', monto: 4000, motivo: 'Anticipo en recibo', grupoPagoId: 'g-je' };
+  e.proveedores.push({ id: 'JOSE ENRIQUE', nombre: 'JOSE ENRIQUE', saldoAFavor: [movJE, { fecha: '2026-12-12', monto: -1500, motivo: 'Aplicado automáticamente a CxP del ticket 7002', grupoPagoId: 'a-je' }] });
+  e.proveedores.push({ id: 'J.ENRIQUE', nombre: 'J.ENRIQUE', saldoAFavor: [{ ...movJE }] });
+  return e;
+}
+
+async function paginaEVE(browser, datos) {
+  const page = await browser.newPage();
+  await page.setContent('<div id="toast-container"></div><div id="main-content"></div>');
+  await page.evaluate(() => {
+    window.firebase = { initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; } };
+    window.EVE_MODULES = {};
+  });
+  for (const s of ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/flujo.js', 'js/donde-esta-dinero.js']) {
+    await page.addScriptTag({ path: path.join(RAIZ, s) });
+  }
+  await page.evaluate(({ datos, hoy }) => {
+    window.obtenerFechaMexico = () => hoy;
+    // Igual que auth.js al cargar: alias unificados y documentos de proveedor fusionados.
+    window.unificarProveedorEnRegistros(datos.pagos);
+    window.unificarProveedorEnRegistros(datos.recibos);
+    window.EVE = { registrosPagos: datos.pagos, proveedores: window.fusionarProveedoresDuplicados(datos.proveedores), flujoMovimientos: [] };
+    window.__recibos = datos.recibos;
+  }, { datos, hoy: HOY });
+  return page;
+}
+
+async function paginaDashboard(browser, datos) {
+  const page = await browser.newPage();
+  const errores = [];
+  page.on('pageerror', (e) => errores.push(e.message));
+  await page.setContent('<div id="p-dinero"></div>');
+  await page.evaluate(() => {
+    window.firebase = { apps: [], initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; } };
+  });
+  // Las dos rutas de <script src> del dashboard, resueltas desde su carpeta.
+  const rutas = Array.from(html.matchAll(/<script src="(\.\.\/eve-control-v2\/js\/[^"]+)"><\/script>/g)).map((m) => path.resolve(path.dirname(HTML_RUTA), m[1]));
+  for (const ruta of rutas) await page.addScriptTag({ path: ruta });
+  const ayudantes = ['const num = ', 'const fmt$2 = ', 'const esc = ', 'const $ = '].map(lineaQueEmpieza).join('\n');
+  await page.addScriptTag({ content: `${ayudantes}\nconst HOY = ${JSON.stringify(HOY)};\nlet DB = null;\n${bloqueDondeDinero()}\nwindow.__dash = { dedCalcular, rDondeDinero, fijarDB: (d) => { DB = d; }, filtros: (f) => { DED_FILTROS = f; } };` });
+  await page.evaluate((d) => window.__dash.fijarDB(d), datos);
+  page.errores = errores;
+  page.rutas = rutas;
+  return page;
+}
+
+const PERIODOS = [
+  { periodo: 'semana', desde: '', hasta: '' },
+  { periodo: 'semana_pasada', desde: '', hasta: '' },
+  { periodo: 'mes', desde: '', hasta: '' },
+  { periodo: 'mes_pasado', desde: '', hasta: '' },
+  { periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' },
+  { periodo: 'personalizado', desde: '2026-10-01', hasta: '2026-12-31' }
+];
+
+const resumen = (r) => ({
+  desde: r.desde, hasta: r.hasta, anticiposInicio: r.anticiposInicio, dineroEntregado: r.dineroEntregado, pagoTickets: r.pagoTickets,
+  usoAnticipo: r.usoAnticipo, otrosAnticipos: r.otrosAnticipos, anticiposFinal: r.anticiposFinal, cuadra: r.cuadra, diferencia: r.diferencia,
+  vivos: r.vivos, totalVivos: r.totalVivos,
+  flujo: { dineroEntregado: r.flujo.dineroEntregado, salidasFlujo: r.flujo.salidasFlujo, ivaPagos: r.flujo.ivaPagos, diferencia: r.flujo.diferencia, cuadra: r.flujo.cuadra }
+});
+
+caso('el dashboard incluye el motor y config.js de EVE Control (no los copia) y lee recibos_pago', async () => {
+  const rutas = Array.from(html.matchAll(/<script src="(\.\.\/eve-control-v2\/js\/[^"]+)"><\/script>/g)).map((m) => m[1]);
+  igual(rutas, ['../eve-control-v2/js/config.js', '../eve-control-v2/js/anticipos-proveedor.js'], 'scripts incluidos');
+  rutas.forEach((r) => afirmar(fs.existsSync(path.resolve(path.dirname(HTML_RUTA), r)), `existe ${r}`));
+  afirmar(!/function (calcularAnticiposProveedor|dondeEstaElDinero|estadoCuentaProveedor|anticipoMasAntiguoSinSurtir)\b/.test(html), 'el dashboard no copia funciones del motor');
+  afirmar(/recibos:'recibos_pago'/.test(html), 'COLS incluye recibos_pago');
+  afirmar(html.includes('<button data-p="dinero">') && html.includes('<section class="panel" id="p-dinero"></section>'), 'pestaña y panel');
+  afirmar(/try\{ rDondeDinero\(\); \}catch/.test(html), 'renderAll pinta la sección');
+});
+
+caso('cifras idénticas a EVE Control en todos los periodos (con alias y documento de proveedor duplicado)', async (browser) => {
+  const eve = await paginaEVE(browser, datosCrudos());
+  const dash = await paginaDashboard(browser, datosCrudos());
+  for (const f of PERIODOS) {
+    const a = await eve.evaluate((filtros) => window.EVE_DONDE_DINERO.calcularReporte(window.__recibos, filtros), f);
+    const b = await dash.evaluate((filtros) => window.__dash.dedCalcular(DB, filtros, HOY), f);
+    igual(resumen(b), resumen(a), `periodo ${f.periodo} ${f.desde}`);
+  }
+  igual(dash.errores, [], 'errores en el dashboard');
+});
+
+caso('diciembre 01/12 a 13/12 en el dashboard: cifras de la Tarea 2 y JOSE ENRIQUE unificado', async (browser) => {
+  const dash = await paginaDashboard(browser, datosCrudos());
+  const r = await dash.evaluate(() => window.__dash.dedCalcular(DB, { periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' }, HOY));
+  igual([r.anticiposInicio, r.dineroEntregado, r.pagoTickets, r.usoAnticipo, r.anticiposFinal, r.cuadra], [3000, 166868, 54141, 110227, 5500, true], 'bloque');
+  igual(r.vivos.map((v) => [v.proveedor, v.pendiente]), [['PEDRO', 3000], ['JOSE ENRIQUE', 2500]], 'vivos con el alias unificado y sin duplicar el movimiento copiado');
+  igual([r.flujo.cuadra, r.flujo.salidasFlujo, r.flujo.ivaPagos], [true, 166708, 160], 'comprobación con Flujo');
+});
+
+caso('la sección se pinta: bloque, comprobación y anticipos vivos; selector Esta semana por defecto', async (browser) => {
+  const dash = await paginaDashboard(browser, datosCrudos());
+  await dash.evaluate(() => { window.__dash.filtros({ periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' }); window.__dash.rDondeDinero(); });
+  const filas = await dash.$$eval('#dedBloque tr', (trs) => trs.map((tr) => tr.cells[1].textContent));
+  igual(filas, ['$3,000.00', '$166,868.00', '$54,141.00', '$110,227.00', '$5,500.00'], 'bloque');
+  afirmar((await dash.$eval('#dedFlujo', (p) => p.textContent)).includes('Cuadra.'), 'comprobación');
+  igual(await dash.$$eval('#dedVivos tbody tr', (trs) => trs.map((tr) => tr.cells[0].textContent)), ['PEDRO', 'JOSE ENRIQUE'], 'vivos');
+  igual(await dash.$$eval('#dedPeriodo option', (o) => o.map((x) => x.textContent)), ['Esta semana', 'Semana pasada', 'Este mes', 'Mes pasado', 'Personalizado'], 'periodos');
+  afirmar(/let DED_FILTROS=\{periodo:'semana'/.test(html), 'Esta semana por defecto');
+  igual(dash.errores, [], 'errores');
+});
+
+(async () => {
+  const browser = await chromium.launch();
+  let fallas = 0;
+  for (const { nombre, fn } of casos) {
+    try {
+      await fn(browser);
+      console.log(`OK   ${nombre}`);
+    } catch (error) {
+      fallas += 1;
+      console.log(`FALLA ${nombre}\n      ${error.message}`);
+    }
+  }
+  await browser.close();
+  console.log(`\n${casos.length - fallas}/${casos.length} casos correctos`);
+  if (fallas > 0) process.exitCode = 1;
+})();
