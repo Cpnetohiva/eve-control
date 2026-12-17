@@ -611,6 +611,7 @@ async function manejarConfirmarReciboPendiente() {
           tickets: ticketsPDF,
           totalPago: totalAplicado,
           anticipo: anticipoRegistrado,
+          dineroEntregado: dineroEntregadoRecibo(totalAplicado, anticipoRegistrado),
           fecha,
           formaPago: 'transferencia',
           referenciaTransferencia,
@@ -693,6 +694,7 @@ async function manejarGuardarFirmaPendiente() {
         tickets: contextoFirmaPendiente.tickets,
         totalPago: contextoFirmaPendiente.totalPago,
         anticipo: contextoFirmaPendiente.anticipo,
+        dineroEntregado: dineroEntregadoRecibo(contextoFirmaPendiente.totalPago, contextoFirmaPendiente.anticipo),
         fecha: contextoFirmaPendiente.fecha,
         formaPago: 'efectivo',
         firmaBase64: padFirmaPendienteActual.obtenerBase64(),
@@ -713,6 +715,12 @@ async function manejarGuardarFirmaPendiente() {
       boton.disabled = false;
     }
   });
+}
+
+// Dinero entregado del recibo (Pago tickets + Quedó de anticipo) en centavos enteros. Se guarda en recibos_pago desde la Fase 2; los
+// recibos anteriores no lo traen y el motor (EVE_ANTICIPOS) lo deriva igual.
+function dineroEntregadoRecibo(totalPago, anticipo) {
+  return (Math.round((Number(totalPago) || 0) * 100) + Math.round((Number(anticipo) || 0) * 100)) / 100;
 }
 
 function insertarRegistroEnMemoria(registro) {
@@ -1572,6 +1580,7 @@ function renderPagos(container) {
 
 Object.assign(window.EVE_PAGOS, {
   confirmarEliminarMinistracion,
+  dineroEntregadoRecibo,
   comprimirImagenComprobante
 });
 

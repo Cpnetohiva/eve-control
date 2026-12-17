@@ -11,7 +11,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cxp.js'];
 
 const abono = (id, monto, fecha, grupo) => ({ abonoId: id, monto, fecha, referencia: '', registradoPor: 'u', ...(grupo ? { grupoPagoId: grupo } : {}) });
 const cuenta = (id, ticket, material, kg, precioEfectivo, total, estado, abonos) => ({
@@ -133,9 +133,9 @@ caso('Tickets cubiertos: numérico (3 antes que 10) y Forma de pago: alfabético
   await encabezadoDias(page, 3).click();
   igual((await columnaDias(page, 3)).filter((x) => x !== '—'), ['1', '3', '10'], 'tickets cubiertos ascendente numérico');
   await encabezadoDias(page, 2).click();
-  igual(await columnaDias(page, 2), ['Anticipo recibido', 'Efectivo', 'N/D', 'Transferencia'], 'forma de pago ascendente');
+  igual(await columnaDias(page, 2), ['Efectivo', 'N/D', 'Quedó de anticipo', 'Transferencia'], 'forma de pago ascendente');
   await encabezadoDias(page, 2).click();
-  igual(await columnaDias(page, 2), ['Transferencia', 'N/D', 'Efectivo', 'Anticipo recibido'], 'forma de pago descendente');
+  igual(await columnaDias(page, 2), ['Transferencia', 'Quedó de anticipo', 'N/D', 'Efectivo'], 'forma de pago descendente');
 });
 
 caso('el detalle de cada día viaja pegado a su día al ordenar (no queda al final)', async (browser) => {
@@ -166,7 +166,7 @@ caso('detalle: Ticket numérico (85, 999, 1000), Material, Kg, Precio, Total y M
   await encabezadoDetalle(page, '05/10/2026', 5).click();
   igual(await detalleDia(page, '05/10/2026', 5), ['$500.00', '$1,000.00', '$9,282.00'], 'Monto pagado numérico ($1,000 va antes que $9,282; como texto iría primero)');
   await encabezadoDetalle(page, '05/10/2026', 6).click();
-  igual(await detalleDia(page, '05/10/2026', 6), ['Pago con recibo', 'Pago con recibo', 'Pago con recibo'], 'Origen alfabético');
+  igual(await detalleDia(page, '05/10/2026', 6), ['Pago tickets', 'Pago tickets', 'Pago tickets'], 'Origen alfabético');
 });
 
 caso('el orden del detalle de cada día es independiente del de los demás y de la tabla de días', async (browser) => {
@@ -208,7 +208,7 @@ caso('el orden elegido (días y detalle) y los días abiertos se conservan al re
 caso('al terminar de cargar la forma de pago, el orden por esa columna se reacomoda; solo hay una lectura de recibos_pago', async (browser) => {
   const page = await nuevaPagina(browser);
   await encabezadoDias(page, 2).click();
-  igual(await columnaDias(page, 2), ['Anticipo recibido', 'Efectivo', 'N/D', 'Transferencia'], 'orden por forma de pago');
+  igual(await columnaDias(page, 2), ['Efectivo', 'N/D', 'Quedó de anticipo', 'Transferencia'], 'orden por forma de pago');
   igual(await page.evaluate(() => window.lecturas), ['proveedor == ALFA'], 'una sola lectura');
 });
 

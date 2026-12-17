@@ -452,6 +452,21 @@ function estadoCuentaProveedor(datos) {
   };
 }
 
+// Resumen de anticipos de UN proveedor para su tarjeta en CxP (mini resumen y filas de anticipo de «Pagos por día»), con los movimientos
+// activos de su saldoAFavor: { quedoAnticipo (suma de anticipos), usoAnticipo (suma de usos), pendiente (anticipo pendiente por surtir),
+// anticipos: [{ fecha, monto }] }. Mismo criterio que el resto del motor: centavos enteros y sin movimientos revertidos.
+function resumenAnticiposProveedor(proveedorDoc) {
+  const movimientos = movimientosActivos(proveedorDoc);
+  const quedoC = movimientos.reduce((s, m) => s + (m.montoC > 0 ? m.montoC : 0), 0);
+  const usoC = movimientos.reduce((s, m) => s + (m.montoC < 0 ? -m.montoC : 0), 0);
+  return {
+    quedoAnticipo: pesos(quedoC),
+    usoAnticipo: pesos(usoC),
+    pendiente: pesos(quedoC - usoC),
+    anticipos: movimientos.filter((m) => m.montoC > 0).map((m) => ({ fecha: m.fechaN || String(m.fecha || ''), monto: pesos(m.montoC) }))
+  };
+}
+
 // Te debemos (saldo > 0), Nos debes (saldo < 0) o Estamos a mano. El monto siempre sin signo.
 function textoSaldoProveedor(saldo) {
   const c = centavos(saldo);
@@ -592,6 +607,7 @@ window.EVE_ANTICIPOS = {
   normalizarFecha,
   rangoPeriodo,
   estadoCuentaProveedor,
+  resumenAnticiposProveedor,
   textoSaldoProveedor,
   textoWhatsAppEstadoCuenta,
   contienePalabraProhibida,

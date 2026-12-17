@@ -1380,6 +1380,8 @@ async function registrarPagoGeneral(nombreProveedor, monto, fecha, referencia, r
   const cuentasProveedor = window.EVE.cuentasPorPagar.filter((c) => c.proveedor === nombreProveedor);
   const { actualizaciones, sobrante } = distribuirPago(cuentasProveedor, monto, fecha, referencia, registradoPor);
   const grupoPagoId = generarGrupoPagoId();
+  // Tickets pagados en el formato de recibos_pago (para el recibo del pago general).
+  const tickets = [];
   for (const act of actualizaciones) {
     const cxp = window.EVE.cuentasPorPagar.find((c) => c.id === act.id);
     const abonos = [...cxp.abonos, { ...act.abono, grupoPagoId }];
@@ -1402,6 +1404,7 @@ async function registrarPagoGeneral(nombreProveedor, monto, fecha, referencia, r
     window.EVE.registrosPagos.push({ id: idPago, ...registroPago, fechaRegistro: new Date().toISOString() });
     Object.assign(cxp, { pagado: act.pagado, saldo: act.saldo, estado: act.estado, abonos });
     deseleccionarProveedorCxP(cxp.proveedor);
+    tickets.push({ ticket: registroPago.ticket, material: registroPago.material, kg: registroPago.kg, precio: cxp.precioEfectivo, monto: act.abono.monto, saldo: act.saldo });
   }
   if (sobrante > 0) {
     await guardarSaldoAFavor(nombreProveedor, {
@@ -1412,7 +1415,27 @@ async function registrarPagoGeneral(nombreProveedor, monto, fecha, referencia, r
     });
     await registrarAnticipoEnPagos(nombreProveedor, sobrante, fecha, grupoPagoId);
   }
-  return { actualizaciones, sobrante };
+  return { actualizaciones, sobrante, grupoPagoId, tickets };
+}
+
+// Documento de recibos_pago de un pago hecho desde CxP (pago general o a un ticket), igual que el de un pago desde Pagos:
+// tickets, totalPago (suma de tickets), anticipo (sobrante que quedó de anticipo) y dineroEntregado = totalPago + anticipo, en centavos.
+// La forma de pago y su comprobante (firma o referencia/comprobante) se agregan después, en el modal del comprobante.
+function construirReciboPagoCxP({ proveedor, grupoPagoId, tickets, anticipo, fecha, registradoPor, origen }) {
+  const totalC = (tickets || []).reduce((s, t) => s + centavosCxP(t.monto), 0);
+  const anticipoC = Math.max(0, centavosCxP(anticipo));
+  return {
+    proveedor,
+    grupoPagoId,
+    tickets: (tickets || []).map((t) => ({ ...t })),
+    totalPago: totalC / 100,
+    anticipo: anticipoC / 100,
+    dineroEntregado: (totalC + anticipoC) / 100,
+    fecha,
+    origen: origen || 'cxp_pago_general',
+    registradoPor,
+    timestamp: new Date().toISOString()
+  };
 }
 
 // El sobrante de un pago general es dinero que ya salió de caja: se registra en pagos (origen 'anticipo', mismo patrón y mismo
@@ -1716,6 +1739,7 @@ Object.assign(window.EVE_CXP, {
   aprobarManualmente,
   actualizarAbonoCxP,
   registrarPagoGeneral,
+  construirReciboPagoCxP,
   ajustarIvaCxP,
   guardarSaldoAFavor,
   revertirAbono,
@@ -2970,21 +2994,13 @@ function esAbonoSaldoAFavorCxP(abono, gruposAplicacion) {
 }
 
 // { anticipos, aplicado, disponible, filasAnticipo: [{ fecha, monto }] } con los movimientos activos (no revertidos), en pesos.
+// Ya no calcula por su cuenta: es el resumen del motor común (window.EVE_ANTICIPOS.resumenAnticiposProveedor) con los nombres de antes.
+// anticipos = Quedó de anticipo, aplicado = Uso de anticipo (sin dinero nuevo), disponible = Anticipo pendiente por surtir.
 function resumirSaldoAFavorCxP(movimientos) {
-  let anticipos = 0;
-  let aplicado = 0;
-  const filasAnticipo = [];
-  (movimientos || []).forEach((m) => {
-    if (!m || m.revertido) return;
-    const centavos = centavosCxP(m.monto);
-    if (centavos > 0) {
-      anticipos += centavos;
-      filasAnticipo.push({ fecha: m.fecha || '', monto: centavos / 100 });
-    } else if (centavos < 0) {
-      aplicado -= centavos;
-    }
-  });
-  return { anticipos: anticipos / 100, aplicado: aplicado / 100, disponible: (anticipos - aplicado) / 100, filasAnticipo };
+  // Sin el motor cargado (no pasa en la app: index.html y APP_SHELL lo cargan antes) no se inventa nada: la tarjeta se pinta sin anticipos.
+  if (!window.EVE_ANTICIPOS) return { anticipos: 0, aplicado: 0, disponible: 0, filasAnticipo: [] };
+  const r = window.EVE_ANTICIPOS.resumenAnticiposProveedor({ saldoAFavor: movimientos || [] });
+  return { anticipos: r.quedoAnticipo, aplicado: r.usoAnticipo, disponible: r.pendiente, filasAnticipo: r.anticipos };
 }
 
 // [{ fecha, total, numTickets, tickets: [{ ticket, material, kg, precioEfectivo, total, monto, pagadoDia, saldoAFavor }], grupos: [...] }]
@@ -3050,16 +3066,16 @@ function idsGrupoPagoDiasCxP(dias) {
   return ids;
 }
 
-// 'Efectivo', 'Transferencia', 'Saldo a favor aplicado' o, si el día mezcla formas, 'Efectivo $X · Saldo a favor $Y'. Lo que no se
+// 'Efectivo', 'Transferencia', 'Uso de anticipo (sin dinero nuevo)' o, si el día mezcla formas, 'Efectivo $X · Uso de anticipo $Y'. Lo que no se
 // pueda determinar (sin grupoPagoId, sin recibo o con la lectura fallida) cuenta como 'N/D'.
 // porGrupo: Map grupoPagoId -> 'efectivo' | 'transferencia'.
 function desglosarFormasPagoDiaCxP(dia, porGrupo) {
-  const etiquetas = { efectivo: 'Efectivo', transferencia: 'Transferencia' };
-  const sumas = new Map([['Efectivo', 0], ['Transferencia', 0], ['Saldo a favor', 0], ['N/D', 0]]);
+  const etiquetas = { efectivo: 'Efectivo', transferencia: 'Transferencia', cheque: 'Cheque' };
+  const sumas = new Map([['Efectivo', 0], ['Transferencia', 0], ['Cheque', 0], ['Uso de anticipo', 0], ['N/D', 0]]);
   dia.grupos.forEach((g) => {
     let etiqueta;
     if (g.saldoAFavor) {
-      etiqueta = 'Saldo a favor';
+      etiqueta = 'Uso de anticipo';
     } else {
       const forma = g.grupoPagoId && porGrupo ? porGrupo.get(g.grupoPagoId) : null;
       etiqueta = etiquetas[forma] || 'N/D';
@@ -3068,7 +3084,7 @@ function desglosarFormasPagoDiaCxP(dia, porGrupo) {
   });
   const usadas = Array.from(sumas.entries()).filter(([, centavos]) => centavos > 0);
   if (usadas.length === 0) return 'N/D';
-  if (usadas.length === 1) return usadas[0][0] === 'Saldo a favor' ? 'Saldo a favor aplicado' : usadas[0][0];
+  if (usadas.length === 1) return usadas[0][0] === 'Uso de anticipo' ? 'Uso de anticipo (sin dinero nuevo)' : usadas[0][0];
   return usadas.map(([etiqueta, centavos]) => `${etiqueta} ${window.formatearMoneda(centavos / 100)}`).join(' · ');
 }
 
@@ -3091,7 +3107,7 @@ function cargarFormasPagoProveedorCxP(proveedor, ids) {
     const porGrupo = new Map();
     snapshot.docs.forEach((doc) => {
       const recibo = doc.data();
-      if (recibo.grupoPagoId && (recibo.formaPago === 'efectivo' || recibo.formaPago === 'transferencia')) {
+      if (recibo.grupoPagoId && (recibo.formaPago === 'efectivo' || recibo.formaPago === 'transferencia' || recibo.formaPago === 'cheque')) {
         porGrupo.set(recibo.grupoPagoId, recibo.formaPago);
       }
     });
@@ -3103,16 +3119,16 @@ function cargarFormasPagoProveedorCxP(proveedor, ids) {
   return entrada.promesa;
 }
 
-// Mini resumen sobre el desplegable; se omite si el proveedor no tiene movimientos de saldo a favor activos.
+// Mini resumen sobre el desplegable con el vocabulario único (motor común); se omite si el proveedor no tiene movimientos de anticipo activos.
 function crearResumenSaldoAFavorPagosCxP(resumen) {
   if (resumen.anticipos === 0 && resumen.aplicado === 0) return null;
   const caja = document.createElement('div');
   caja.className = 'cxp-resumen-saldo-favor';
   caja.style.cssText = 'display:flex;flex-wrap:wrap;gap:0.4rem 1.5rem;margin-top:0.75rem;font-size:0.9rem;color:var(--azul-marino)';
   [
-    ['Anticipos recibidos', resumen.anticipos],
-    ['Saldo aplicado a tickets', resumen.aplicado],
-    ['Saldo a favor disponible', resumen.disponible]
+    ['Quedó de anticipo', resumen.anticipos],
+    ['Uso de anticipo (sin dinero nuevo)', resumen.aplicado],
+    ['Anticipo pendiente por surtir', resumen.disponible]
   ].forEach(([etiqueta, monto]) => {
     const item = document.createElement('span');
     const nombre = document.createElement('span');
@@ -3207,7 +3223,7 @@ function crearPagosPorDiaCxP(cuentas, nombreProveedor) {
       const celdaMonto = document.createElement('td');
       celdaMonto.textContent = window.formatearMoneda(item.monto);
       const celdaEtiqueta = document.createElement('td');
-      celdaEtiqueta.textContent = 'Anticipo recibido';
+      celdaEtiqueta.textContent = 'Quedó de anticipo';
       celdaEtiqueta.style.fontWeight = '600';
       const celdaSin = document.createElement('td');
       celdaSin.textContent = '—';
@@ -3258,7 +3274,7 @@ function crearPagosPorDiaCxP(cuentas, nombreProveedor) {
       const valores = [
         t.ticket || 'Saldo inicial', t.material || '', window.formatearKg(t.kg, t.material),
         window.formatearMoneda(t.precioEfectivo), window.formatearMoneda(t.total), window.formatearMoneda(t.monto),
-        t.saldoAFavor ? 'Saldo a favor' : 'Pago con recibo'
+        t.saldoAFavor ? 'Uso de anticipo (sin dinero nuevo)' : 'Pago tickets'
       ];
       valores.forEach((valor, indice) => {
         const celda = document.createElement('td');
@@ -3961,6 +3977,7 @@ async function manejarEnvioPago(evento) {
   }
 
   const botonGuardar = document.getElementById('cxp-modal-guardar');
+  let reciboPorFirmar = null;
   await window.protegerContraDobleRegistro('pagos-general', async () => {
     envioPagoEnCurso = true;
     botonGuardar.disabled = true;
@@ -3991,6 +4008,10 @@ async function manejarEnvioPago(evento) {
         marcarPagoDeSaldoInicial(registroPago, cxp);
         const idPago = await window.guardarDato('pagos', registroPago);
         window.EVE.registrosPagos.push({ id: idPago, ...registroPago, fechaRegistro: new Date().toISOString() });
+        reciboPorFirmar = construirReciboPagoCxP({
+          proveedor: cxp.proveedor, grupoPagoId, fecha, registradoPor: usuario, origen: 'cxp_pago_ticket', anticipo: 0,
+          tickets: [{ ticket: registroPago.ticket, material: registroPago.material, kg: registroPago.kg, precio: cxp.precioEfectivo, monto, saldo: cxp.saldo }]
+        });
       } else {
         const tieneCuentasPendientes = window.EVE.cuentasPorPagar.some(
           (c) => c.proveedor === modalContexto.proveedor && c.saldo > 0
@@ -4003,12 +4024,18 @@ async function manejarEnvioPago(evento) {
         }
         const resultado = await window.EVE_CXP.registrarPagoGeneral(modalContexto.proveedor, monto, fecha, referencia, usuario);
         if (resultado.sobrante > 0) {
-          window.showSuccess(`Pago aplicado. Saldo a favor generado: ${window.formatearMoneda(resultado.sobrante)}`);
+          window.showSuccess(`Pago aplicado. Quedó de anticipo: ${window.formatearMoneda(resultado.sobrante)}`);
         }
+        reciboPorFirmar = construirReciboPagoCxP({
+          proveedor: modalContexto.proveedor, grupoPagoId: resultado.grupoPagoId, tickets: resultado.tickets, anticipo: resultado.sobrante,
+          fecha, registradoPor: usuario, origen: 'cxp_pago_general'
+        });
       }
       cerrarModalPago();
       renderizarVistaActiva();
       window.showSuccess('Pago registrado');
+      // Igual que un pago desde Pagos: el pago ya quedó; ahora su recibo en recibos_pago con firma o comprobante y su PDF.
+      if (reciboPorFirmar) abrirModalComprobantePagoCxP(reciboPorFirmar, referencia);
     } catch (error) {
       window.showError(error.message);
       return false;
@@ -4018,6 +4045,112 @@ async function manejarEnvioPago(evento) {
     }
   });
 }
+
+// ── Recibo de un pago hecho desde CxP ──
+// Efectivo y cheque: firma del proveedor. Transferencia: referencia (obligatoria) y comprobante opcional. Al guardar se escribe el
+// documento en recibos_pago (con dineroEntregado) y se descarga el PDF del recibo, el mismo de Pagos. Si se cierra sin guardar, el pago
+// sigue registrado y aparece en Recibos de Pago como «(pago general CxP)» sin firma, como antes.
+let contextoComprobanteCxP = null;
+let padFirmaComprobanteCxP = null;
+
+function formaPagoDesdeReferenciaCxP(referencia) {
+  const r = String(referencia || '').toLowerCase();
+  if (r === 'transferencia') return 'transferencia';
+  if (r === 'cheque') return 'cheque';
+  return 'efectivo';
+}
+
+function crearModalComprobantePagoCxP() {
+  const overlay = document.createElement('div');
+  overlay.id = 'cxp-comprobante-overlay';
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <h3>Recibo del pago</h3>
+      <p id="cxp-comprobante-resumen" style="font-weight:600"></p>
+      <div id="cxp-comprobante-firma"></div>
+      <div id="cxp-comprobante-transferencia" style="display:none">
+        <input type="text" id="cxp-comprobante-referencia" placeholder="Referencia de la transferencia">
+        <label style="display:block;margin-top:0.5rem">Comprobante (opcional) <input type="file" id="cxp-comprobante-archivo" accept="image/*"></label>
+      </div>
+      <button type="button" id="cxp-comprobante-guardar" class="btn-primary">Guardar y generar recibo</button>
+      <button type="button" id="cxp-comprobante-cerrar" class="btn-secondary">Cerrar sin recibo</button>
+    </div>`;
+  overlay.querySelector('#cxp-comprobante-guardar').addEventListener('click', manejarGuardarComprobantePagoCxP);
+  overlay.querySelector('#cxp-comprobante-cerrar').addEventListener('click', cerrarModalComprobantePagoCxP);
+  return overlay;
+}
+
+function abrirModalComprobantePagoCxP(recibo, referencia) {
+  let overlay = document.getElementById('cxp-comprobante-overlay');
+  if (!overlay) {
+    overlay = crearModalComprobantePagoCxP();
+    document.body.appendChild(overlay);
+  }
+  const formaPago = formaPagoDesdeReferenciaCxP(referencia);
+  contextoComprobanteCxP = { ...recibo, formaPago };
+  const anticipo = Number(recibo.anticipo) || 0;
+  overlay.querySelector('#cxp-comprobante-resumen').textContent = `${recibo.proveedor} · Dinero entregado ${window.formatearMoneda(recibo.dineroEntregado)} = Pago tickets ${window.formatearMoneda(recibo.totalPago)} + Quedó de anticipo ${window.formatearMoneda(anticipo)}`;
+  const esTransferencia = formaPago === 'transferencia';
+  overlay.querySelector('#cxp-comprobante-transferencia').style.display = esTransferencia ? '' : 'none';
+  overlay.querySelector('#cxp-comprobante-referencia').value = '';
+  overlay.querySelector('#cxp-comprobante-archivo').value = '';
+  const contenedorFirma = overlay.querySelector('#cxp-comprobante-firma');
+  contenedorFirma.innerHTML = '';
+  padFirmaComprobanteCxP = null;
+  if (!esTransferencia) {
+    padFirmaComprobanteCxP = crearPadFirma();
+    contenedorFirma.appendChild(padFirmaComprobanteCxP.elemento);
+  }
+  overlay.classList.add('open');
+}
+
+function cerrarModalComprobantePagoCxP() {
+  const overlay = document.getElementById('cxp-comprobante-overlay');
+  if (overlay) overlay.classList.remove('open');
+  contextoComprobanteCxP = null;
+  padFirmaComprobanteCxP = null;
+}
+
+async function manejarGuardarComprobantePagoCxP() {
+  if (!contextoComprobanteCxP) return;
+  const recibo = { ...contextoComprobanteCxP };
+  if (recibo.formaPago === 'transferencia') {
+    const referencia = document.getElementById('cxp-comprobante-referencia').value.trim();
+    if (!referencia) { window.showError('La referencia de la transferencia es obligatoria'); return; }
+    recibo.referenciaTransferencia = referencia;
+  } else if (!padFirmaComprobanteCxP || padFirmaComprobanteCxP.estaVacio()) {
+    window.showError('La firma es obligatoria');
+    return;
+  }
+  const boton = document.getElementById('cxp-comprobante-guardar');
+  await window.protegerContraDobleRegistro('cxp-recibo-pago-general', async () => {
+    boton.disabled = true;
+    try {
+      if (recibo.formaPago === 'transferencia') {
+        const input = document.getElementById('cxp-comprobante-archivo');
+        const archivo = input.files && input.files[0] ? input.files[0] : null;
+        if (archivo && window.EVE_PAGOS && window.EVE_PAGOS.comprimirImagenComprobante) {
+          recibo.comprobanteBase64 = await window.EVE_PAGOS.comprimirImagenComprobante(archivo);
+        }
+      } else {
+        recibo.firmaBase64 = padFirmaComprobanteCxP.obtenerBase64();
+      }
+      recibo.timestamp = new Date().toISOString();
+      await window.guardarDato('recibos_pago', recibo);
+      generarPDFRecibo(recibo, true);
+      cerrarModalComprobantePagoCxP();
+      window.showSuccess('Recibo generado y guardado');
+    } catch (error) {
+      window.showError(error.message);
+      return false;
+    } finally {
+      boton.disabled = false;
+    }
+  });
+}
+
+window.EVE_CXP.abrirModalComprobantePagoCxP = abrirModalComprobantePagoCxP;
 
 function crearPadFirma() {
   const contenedor = document.createElement('div');
@@ -4214,7 +4347,7 @@ function generarPDFRecibo(recibo, final) {
   y += 6;
   pdf.text(`Fecha: ${esFinal ? textoFechaRecibo(recibo) : window.formatearFecha(recibo.fecha)}`, 14, y);
   y += 6;
-  const etiquetaFormaPago = recibo.formaPago === 'transferencia' ? 'Transferencia' : 'Efectivo';
+  const etiquetaFormaPago = recibo.formaPago === 'transferencia' ? 'Transferencia' : (recibo.formaPago === 'cheque' ? 'Cheque' : 'Efectivo');
   pdf.text(`Forma de pago: ${etiquetaFormaPago}`, 14, y);
   y += 10;
 

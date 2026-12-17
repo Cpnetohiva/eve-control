@@ -9,7 +9,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cxp.js'];
 
 const abono = (id, monto, fecha, grupo) => ({ abonoId: id, monto, fecha, referencia: '', registradoPor: 'u', grupoPagoId: grupo });
 const CUENTAS = [
@@ -83,7 +83,7 @@ caso('"Pagos por día" aparece en el bloque del proveedor, cerrado, con los día
   afirmar(!(await page.isVisible('details.cxp-pagos-por-dia table table')), 'el detalle del día está oculto');
   await page.locator('details.cxp-pagos-por-dia button', { hasText: 'Ver tickets' }).first().click();
   const tickets = await page.$$eval('details.cxp-pagos-por-dia table table tbody tr', (f) => f.filter((r) => r.offsetParent !== null).map((r) => Array.from(r.cells).map((c) => c.textContent.trim())));
-  igual(tickets, [['101', 'PET', '100 KG', '$10.00', '$1,000.00', '$600.00pago parcial', 'Pago con recibo'], ['102', 'HDPE', '50 KG', '$20.00', '$1,000.00', '$1,000.00', 'Pago con recibo']], 'tickets del día expandido (Ticket, Material, Kg, Precio, Total, Monto pagado, Origen)');
+  igual(tickets, [['101', 'PET', '100 KG', '$10.00', '$1,000.00', '$600.00pago parcial', 'Pago tickets'], ['102', 'HDPE', '50 KG', '$20.00', '$1,000.00', '$1,000.00', 'Pago tickets']], 'tickets del día expandido (Ticket, Material, Kg, Precio, Total, Monto pagado, Origen)');
 });
 
 caso("columna 'Pagado el': fecha del último abono en liquidadas; vacía en las demás", async (browser) => {

@@ -3,8 +3,8 @@
 Este manual documenta el funcionamiento real de EVE Control, módulo por módulo, basado
 en el código fuente (`js/*.js`). Se construye de forma incremental y aprobada por bloques.
 
-**Última actualización:** rename a Báscula, catálogo PET (20 materiales) y verificación
-final del Mapa de Interacciones — 2026-09-12.
+**Última actualización:** sección 18, Pagos a proveedores y anticipos (recibos de pago, PDF, Flujo agrupado, estado de cuenta
+sencillo y ¿Dónde está el dinero?) — 2026-12-17. Las secciones 1 a 17 siguen con fecha 2026-09-12.
 Manual completo: 15 módulos + Mapa de Interacciones consolidado.
 
 ---
@@ -28,6 +28,7 @@ Manual completo: 15 módulos + Mapa de Interacciones consolidado.
 15. [PWA / Offline](#15-pwa--offline)
 16. [Mapa de Interacciones](#16-mapa-de-interacciones)
 17. [Flujo de efectivo](#17-flujo-de-efectivo)
+18. [Pagos a proveedores y anticipos](#18-pagos-a-proveedores-y-anticipos)
 
 ---
 
@@ -2579,6 +2580,87 @@ funcionales de la aplicación y el Mapa de Interacciones consolidado entre ellos
 basado en el código fuente vigente al 2026-09-12. El capítulo 17 (Flujo de efectivo) se agregó
 en octubre de 2026 y no figura en el Mapa de Interacciones del capítulo 16; sus relaciones están
 en §17.6.
+
+---
+
+## 18. Pagos a proveedores y anticipos
+
+*Agregado el 2026-12-17. Explica en palabras sencillas cómo se ve hoy el dinero que se entrega a los proveedores.*
+
+### 18.1 Las cuatro palabras que se usan en todos lados
+
+En pantallas, PDF y reportes se usan siempre las mismas cuatro palabras:
+
+- **Dinero entregado**: todo lo que salió de caja en un pago. Siempre es **Pago tickets + Quedó de anticipo**.
+- **Pago tickets**: la parte del dinero que pagó tickets que el proveedor ya entregó.
+- **Quedó de anticipo**: la parte que sobró y queda como adelanto. El proveedor la "surte" después con material.
+- **Uso de anticipo (sin dinero nuevo)**: cuando llega un ticket nuevo y se paga con el anticipo que el proveedor ya tenía. No sale dinero de caja, así que **nunca suma** a Dinero entregado.
+
+Todas las cifras salen de un solo lugar (el motor de anticipos, `js/anticipos-proveedor.js`). Si dos pantallas muestran el mismo periodo, dan exactamente lo mismo, al centavo.
+
+### 18.2 Recibos de pago
+
+Cada pago a un proveedor deja un **recibo de pago** con su firma (efectivo o cheque) o su referencia y comprobante (transferencia).
+
+- **Desde Pagos** (Recibos Pendientes → Ejecutar pago): igual que antes.
+- **Desde CxP** (Registrar Pago, pago general o a un ticket): al guardar el pago se abre la ventana **Recibo del pago**. Muestra cuánto fue Dinero entregado, Pago tickets y Quedó de anticipo. Pide la firma, o la referencia si fue transferencia. Al guardar, se crea el recibo y se descarga su PDF. Si se cierra sin guardar, el pago sí queda registrado y aparece en el listado como "(pago general CxP)", pero sin firma.
+- Desde ahora cada recibo guarda también su **Dinero entregado**. En los recibos viejos se calcula igual: Pago tickets + Quedó de anticipo.
+
+**Listado Recibos de Pago** (Compras): columnas Fecha, Proveedor, Dinero entregado, Pago tickets, Quedó de anticipo y Tipo. Los usos de anticipo aparecen en gris y no suman. El selector de periodo arranca en **Esta semana** (lunes a domingo). Abajo vienen los totales del periodo.
+
+### 18.3 PDF del recibo
+
+Desde el 01/12/2026 el PDF del recibo empieza con un recuadro grande, **DINERO ENTREGADO HOY**. Debajo trae Pago tickets y Quedó de anticipo. Luego viene el bloque **ANTICIPO DEL PROVEEDOR**:
+
+- cuánto traía antes;
+- el anticipo de hoy;
+- el anticipo pendiente por surtir.
+
+Al final van la tabla de tickets y la firma o el comprobante. Los recibos anteriores al 01/12/2026 conservan su formato.
+
+### 18.4 Tarjeta del proveedor en CxP
+
+Sobre "Pagos por día" hay un resumen con **Quedó de anticipo**, **Uso de anticipo (sin dinero nuevo)** y **Anticipo pendiente por surtir**. Dentro de "Pagos por día":
+
+- los anticipos aparecen como filas "Quedó de anticipo";
+- la forma de pago de un día pagado con anticipo dice "Uso de anticipo (sin dinero nuevo)";
+- al ver los tickets, cada uno dice si fue "Pago tickets" o "Uso de anticipo".
+
+### 18.5 Flujo de efectivo agrupado por recibo
+
+En Flujo de efectivo, todos los movimientos de un recibo (sus tickets y su anticipo) salen en **una sola línea**, "Pago a proveedor - PROVEEDOR (Recibo)". El botón **Ver desglose** muestra cada ticket y el anticipo. La línea queda en el lugar de su último movimiento y lleva exactamente su saldo, así que el saldo del día no cambia. Si se ordena la tabla por una columna, el desglose se queda pegado a su recibo.
+
+El Flujo sigue **sin IVA**: si un ticket del recibo llevaba IVA, la línea del Flujo es menor que el Dinero entregado por ese IVA.
+
+### 18.6 Estado de cuenta sencillo del proveedor (CxP)
+
+Es un estado de cuenta para enseñarle o mandarle al proveedor. El botón **Estado de cuenta sencillo** está en la tarjeta de cada proveedor, junto a las exportaciones del estado de cuenta de siempre, que no cambió.
+
+- Se elige el proveedor y el periodo: Esta semana (por defecto), Semana pasada, Este mes, Mes pasado o Personalizado.
+- Arriba dice cómo estábamos al inicio, con todo el historial hasta el día anterior.
+- Solo hay dos tipos de renglón, por fecha, y cada uno dice "cómo vamos":
+  - **Entregaste X kg**: el importe completo del ticket.
+  - **Te pagamos** o **Te adelantamos**: el Dinero entregado.
+- Los usos de anticipo no aparecen, porque no hubo dinero nuevo.
+- **Te debemos** sale en verde y **Nos debes** en rojo. Nunca salen las palabras saldo a favor, aplicado, liquidado ni abono, ni signos negativos.
+- El recuadro final grande trae los kg e importe entregados, el dinero recibido y **HOY TE DEBEMOS** o **HOY NOS DEBES**. Si el periodo termina antes y hay movimientos después, dice "AL dd/mm/aaaa".
+- **Cuadre**: el saldo final tiene que ser igual a lo que el proveedor tiene por cobrar en CxP menos su anticipo vigente. Si no cuadra, sale una alerta roja con la diferencia y **no se puede exportar** hasta corregirlo.
+- **Exportar PDF**: una hoja con logo, letra grande y línea de **Firma de conformidad**. La casilla "Agregar hoja con detalle de tickets" agrega una segunda hoja.
+- **Copiar texto para WhatsApp**: un resumen de máximo 6 líneas, listo para pegar.
+
+### 18.7 ¿Dónde está el dinero? (Finanzas)
+
+Es una pestaña de Finanzas, para quien tiene permiso de Flujo. Responde cuánto dinero está en manos de los proveedores como anticipo.
+
+- Mismo selector de periodo (Esta semana por defecto).
+- Bloque principal: **Anticipos al inicio + Dinero entregado a proveedores − Pago tickets − Uso de anticipo = Anticipos al final**. Si hubo anticipos capturados sin recibo, salen en su propia línea. Si la suma no cierra al centavo, se avisa.
+- **Comprobación con Flujo**: las salidas a proveedores del Flujo (sin IVA) más el IVA de esos pagos tienen que dar el Dinero entregado del periodo. Si no cuadra, sale en rojo con el proveedor y la diferencia. Los "Anticipo a proveedor" capturados a mano en Flujo se mencionan aparte.
+- **Anticipos vivos por proveedor**, de mayor a menor: cuánto tiene pendiente cada uno, la fecha de su anticipo más antiguo sin surtir y cuántos días lleva. Se cuenta como siempre: lo más antiguo se surte primero.
+- **Exportar PDF**.
+
+### 18.8 El mismo reporte en el Dashboard Ejecutivo
+
+El Dashboard Ejecutivo de socios tiene la pestaña **Dónde está el dinero** con el mismo reporte. Usa el mismo archivo de cálculo de EVE Control (no una copia), así que las cifras son idénticas para el mismo periodo. Tiene su propio selector de periodo. El interruptor de socios no le aplica, porque el dinero entregado es el mismo.
 
 ---
 

@@ -553,6 +553,8 @@ function llenarTabla(movimientos) {
     const filasDetalle = m.detalle.map((d) => {
       const filaDetalle = construirFilaTabla({ ...d, concepto: `↳ ${d.concepto}`, esDesglose: true });
       filaDetalle.style.display = desglosesAbiertos.has(clave) ? '' : 'none';
+      // Al ordenar la tabla por columna (ordenar-tabla.js), el desglose viaja pegado a su línea de recibo.
+      filaDetalle.setAttribute('data-fila-ligada', '1');
       return filaDetalle;
     });
     const filaRecibo = construirFilaTabla(m, (evento) => {

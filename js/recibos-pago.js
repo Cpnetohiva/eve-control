@@ -1,7 +1,8 @@
 (function () {
 
 function formatearFormaPago(recibo) {
-  return recibo.formaPago === 'transferencia' ? 'Transferencia' : 'Efectivo';
+  if (recibo.formaPago === 'transferencia') return 'Transferencia';
+  return recibo.formaPago === 'cheque' ? 'Cheque' : 'Efectivo';
 }
 
 async function cargarRecibosPago() {
@@ -14,7 +15,8 @@ function tipoFilaRecibosPago(fila) {
   if (fila.revertido) return 'Revertido';
   const base = fila.pagoTickets > 0 && fila.quedoAnticipo > 0 ? 'Pago + anticipo'
     : (fila.quedoAnticipo > 0 ? 'Solo anticipo' : 'Pago de tickets');
-  return fila.origen === 'pago_sin_recibo' ? `${base} (pago general CxP)` : base;
+  const desdeCxP = fila.origen === 'pago_sin_recibo' || (fila.recibo && (fila.recibo.origen === 'cxp_pago_general' || fila.recibo.origen === 'cxp_pago_ticket'));
+  return desdeCxP ? `${base} (pago general CxP)` : base;
 }
 
 const ESTILO_FILA_GRIS = 'color:#8a8f98;background:#f4f5f7';

@@ -14,7 +14,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cxp.js'];
 
 const abono = (id, monto, fecha, grupo, referencia) => ({ abonoId: id, monto, fecha, referencia: referencia || '', registradoPor: 'u', ...(grupo ? { grupoPagoId: grupo } : {}) });
 const cuenta = (id, ticket, estado, abonos) => ({
@@ -107,10 +107,10 @@ caso('caso de referencia: anticipo 70010 y aplicaciones 8964 + 11856 + 27253 + 2
   igual(8964 + 11856 + 27253 + 21937, 70010, 'aritmética del caso');
 });
 
-caso('mini resumen arriba del desplegable: Anticipos recibidos, Saldo aplicado a tickets y Saldo a favor disponible (sin revertidos)', async (browser) => {
+caso('mini resumen arriba del desplegable: Quedó de anticipo, Uso de anticipo (sin dinero nuevo) y Anticipo pendiente por surtir (sin revertidos)', async (browser) => {
   const page = await nuevaPagina(browser);
   const texto = (await page.textContent('.cxp-resumen-saldo-favor')).replace(/\s+/g, ' ');
-  igual(texto, 'Anticipos recibidos: $70,010.00Saldo aplicado a tickets: $70,010.00Saldo a favor disponible: $0.00', 'mini resumen');
+  igual(texto, 'Quedó de anticipo: $70,010.00Uso de anticipo (sin dinero nuevo): $70,010.00Anticipo pendiente por surtir: $0.00', 'mini resumen');
   const orden = await page.evaluate(() => {
     const resumen = document.querySelector('.cxp-resumen-saldo-favor');
     const detalles = document.querySelector('details.cxp-pagos-por-dia');
@@ -130,9 +130,9 @@ caso("forma de pago: 'Saldo a favor aplicado' en vez de N/D; día mixto con desg
   const page = await nuevaPagina(browser);
   await abrir(page);
   const formas = Object.fromEntries((await filasListado(page)).filter((f) => !f.anticipo).map((f) => [f.celdas[0], f.celdas[2]]));
-  igual(formas['20/10/2026'], 'Saldo a favor aplicado', 'día solo saldo a favor');
-  igual(formas['12/10/2026'], 'Saldo a favor aplicado', 'día solo saldo a favor');
-  igual(formas['05/10/2026'], 'Efectivo $1,000.00 · Saldo a favor $20,820.00', 'día mixto: recibo en efectivo + saldo a favor');
+  igual(formas['20/10/2026'], 'Uso de anticipo (sin dinero nuevo)', 'día solo saldo a favor');
+  igual(formas['12/10/2026'], 'Uso de anticipo (sin dinero nuevo)', 'día solo saldo a favor');
+  igual(formas['05/10/2026'], 'Efectivo $1,000.00 · Uso de anticipo $20,820.00', 'día mixto: recibo en efectivo + saldo a favor');
   igual(formas['03/10/2026'], 'N/D', 'origen indeterminable');
 });
 
@@ -142,7 +142,7 @@ caso("'Anticipo recibido': una fila por anticipo activo, mezclada por fecha (má
   const filas = await filasListado(page);
   igual(filas.map((f) => f.celdas[0]), ['20/10/2026', '12/10/2026', '05/10/2026', '03/10/2026', '01/10/2026'], 'orden cronológico descendente');
   igual(filas.map((f) => f.anticipo), [false, false, false, false, true], 'el anticipo es la fila marcada');
-  igual(filas[4].celdas, ['01/10/2026', '$70,010.00', 'Anticipo recibido', '—'], 'fila del anticipo (el revertido no aparece)');
+  igual(filas[4].celdas, ['01/10/2026', '$70,010.00', 'Quedó de anticipo', '—'], 'fila del anticipo (el revertido no aparece)');
   // La página de prueba no carga styles.css: se revisa el estilo propio de la fila (variables de la paleta: gris claro y oro).
   const estilo = await page.$eval('tr.cxp-anticipo-fila', (tr) => ({ cursiva: tr.style.fontStyle, fondo: tr.style.background, borde: tr.style.boxShadow }));
   igual(estilo.cursiva, 'italic', 'estilo distinto');
@@ -161,7 +161,7 @@ caso("'Ver tickets' indica por ticket si fue 'Saldo a favor' o 'Pago con recibo'
   await fila05.locator('button', { hasText: 'Ver tickets' }).click();
   const tickets = await page.$$eval('details.cxp-pagos-por-dia table table tbody tr', (f) => f.filter((r) => r.offsetParent !== null)
     .map((r) => Array.from(r.cells).map((c) => c.textContent.trim())));
-  igual(tickets.map((t) => [t[0], t[6]]).sort(), [['301', 'Saldo a favor'], ['302', 'Saldo a favor'], ['305', 'Pago con recibo']], 'origen por ticket');
+  igual(tickets.map((t) => [t[0], t[6]]).sort(), [['301', 'Uso de anticipo (sin dinero nuevo)'], ['302', 'Uso de anticipo (sin dinero nuevo)'], ['305', 'Pago tickets']], 'origen por ticket');
 });
 
 caso('la lectura de recibos_pago es una sola y no incluye los grupos pagados con saldo a favor ni el anticipo', async (browser) => {
@@ -225,7 +225,7 @@ caso('si todos los pagos son con saldo a favor no se lee recibos_pago y se muest
   const page = await nuevaPagina(browser, { cuentas: [CUENTAS[0], CUENTAS[3]] });
   await abrir(page);
   igual(await page.evaluate(() => window.lecturas), [], 'ninguna lectura');
-  igual((await filasListado(page)).filter((f) => !f.anticipo).map((f) => f.celdas[2]), ['Saldo a favor aplicado', 'Saldo a favor aplicado'], 'formas');
+  igual((await filasListado(page)).filter((f) => !f.anticipo).map((f) => f.celdas[2]), ['Uso de anticipo (sin dinero nuevo)', 'Uso de anticipo (sin dinero nuevo)'], 'formas');
 });
 
 (async () => {
