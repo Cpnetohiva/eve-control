@@ -46,7 +46,7 @@ caso('HUEVO SAN JUAN 10/12/2026 cheque: un solo cobro de 396,000.00 con 2 folios
   const huevo = grupos.filter((g) => g.cliente === 'HUEVO SAN JUAN');
   igual(huevo.length, 1, 'un renglón');
   igual([huevo[0].fecha, huevo[0].formaPago, huevo[0].dineroRecibido, huevo[0].pagoFolios, huevo[0].quedoAFavor], ['2026-12-10', 'Cheque', 396000, 396000, 0], 'cifras');
-  igual(huevo[0].folios.map((f) => [f.folio, f.material, f.kg, f.importe]), [['V-2026-093', 'PEAD', 1000, 92778], ['V-2026-087', 'PEAD', 1000, 303222]], 'folios');
+  igual(huevo[0].folios.map((f) => [f.folio, f.material, f.kg, f.importe]), [['V-2026-087', 'PEAD', 1000, 303222], ['V-2026-093', 'PEAD', 1000, 92778]], 'folios ordenados por folio');
   igual(grupos.length, 3, 'tres cobros en total (HUEVO, MP, ENVASES)');
 });
 
@@ -54,7 +54,7 @@ caso('ENVASES PLASTICOS 11/12/2026 transferencia: V-2026-092 65,940.00 + V-2026-
   const w = crearContexto();
   const env = w.EVE_COBROS_AGRUPADOS.construirCobrosAgrupados(DICIEMBRE).find((g) => g.cliente === 'ENVASES PLASTICOS');
   igual([env.dineroRecibido, env.formaPago, env.referencia, env.folios.length], [133560, 'Transferencia', 'SPEI 123', 2], 'cobro');
-  igual(env.folios.map((f) => [f.folio, f.importe]), [['V-2026-092', 65940], ['V-2026-090', 67620]], 'folios');
+  igual(env.folios.map((f) => [f.folio, f.importe]), [['V-2026-090', 67620], ['V-2026-092', 65940]], 'folios ordenados por folio');
 });
 
 caso('cobro con sobrante: Quedó a favor del cliente y Pago folios + Quedó a favor = Dinero recibido (centavos)', () => {
@@ -121,6 +121,32 @@ caso('forma de pago normalizada desde referencia', () => {
   const w = crearContexto();
   const f = w.EVE_COBROS_AGRUPADOS.formaPagoCobro;
   igual([f({ referencia: 'Efectivo' }), f({ referencia: 'transferencia' }), f({ referencia: 'Cheque' }), f({ referencia: '' })], ['Efectivo', 'Transferencia', 'Cheque', 'Sin forma de pago'], 'formas');
+});
+
+// Datos reales de diciembre (chat/cobros_diciembre_2026-12-17.md): una venta con varios materiales deja varias partidas con el
+// mismo folio. «N folios» cuenta folios distintos; el detalle sigue con una partida por renglón, ordenado por folio.
+const PARTIDAS_REALES = [
+  cobro('p1', { cliente: 'HUEVO SAN JUAN', folio: 'V-2026-081', pagado: 55392, referencia: 'Cheque', grupoPagoId: 'g-h02', fecha: '2026-12-02', fechaRegistro: '2026-12-02T18:00:00.000Z', material: 'PEAD' }),
+  cobro('p2', { cliente: 'HUEVO SAN JUAN', folio: 'V-2026-083', pagado: 360600, referencia: 'Cheque', grupoPagoId: 'g-h02', fecha: '2026-12-02', fechaRegistro: '2026-12-02T18:00:00.000Z', material: 'PEAD' }),
+  cobro('p3', { cliente: 'HUEVO SAN JUAN', folio: 'V-2026-087', pagado: 68928, referencia: 'Cheque', grupoPagoId: 'g-h02', fecha: '2026-12-02', fechaRegistro: '2026-12-02T18:00:00.000Z', material: 'PEAD' }),
+  cobro('p4', { cliente: 'HUEVO SAN JUAN', folio: 'V-2026-083', pagado: 10080, referencia: 'Cheque', grupoPagoId: 'g-h02', fecha: '2026-12-02', fechaRegistro: '2026-12-02T18:00:00.000Z', material: 'PP' }),
+  cobro('q1', { cliente: 'MP RECYCLING', folio: 'V-2026-094', pagado: 34215.10, referencia: 'Efectivo', grupoPagoId: 'g-mp10', fecha: '2026-12-10', fechaRegistro: '2026-12-10T16:00:00.000Z', material: 'PET' }),
+  cobro('q2', { cliente: 'MP RECYCLING', folio: 'V-2026-094', pagado: 87346.56, referencia: 'Efectivo', grupoPagoId: 'g-mp10', fecha: '2026-12-10', fechaRegistro: '2026-12-10T16:00:00.000Z', material: 'PEAD' }),
+  cobro('r1', { cliente: 'RAFIA Y EMPAQUES', folio: 'V-2026-071', pagado: 5103, referencia: 'Transferencia', grupoPagoId: 'g-raf', fecha: '2026-12-11', fechaRegistro: '2026-12-11T16:00:00.000Z', material: 'RAFIA' }),
+  cobro('r2', { cliente: 'RAFIA Y EMPAQUES', folio: 'V-2026-071', pagado: 4347, referencia: 'Transferencia', grupoPagoId: 'g-raf', fecha: '2026-12-11', fechaRegistro: '2026-12-11T16:00:00.000Z', material: 'PP' })
+];
+
+caso('folios distintos (datos reales): HUEVO SAN JUAN 02/12 = 3 folios y 495,000.00; MP RECYCLING 10/12 = 1 folio y 121,561.66; RAFIA Y EMPAQUES 11/12 = 1 folio y 9,450.00', () => {
+  const w = crearContexto();
+  const A = w.EVE_COBROS_AGRUPADOS;
+  const grupos = A.construirCobrosAgrupados(PARTIDAS_REALES);
+  const de = (cliente) => grupos.find((g) => g.cliente === cliente);
+  igual([de('HUEVO SAN JUAN').numFolios, de('HUEVO SAN JUAN').folios.length, de('HUEVO SAN JUAN').dineroRecibido], [3, 4, 495000], 'HUEVO SAN JUAN: 3 folios, 4 partidas');
+  igual([de('MP RECYCLING').numFolios, de('MP RECYCLING').folios.length, de('MP RECYCLING').dineroRecibido], [1, 2, 121561.66], 'MP RECYCLING: 1 folio, 2 partidas');
+  igual([de('RAFIA Y EMPAQUES').numFolios, de('RAFIA Y EMPAQUES').folios.length, de('RAFIA Y EMPAQUES').dineroRecibido], [1, 2, 9450], 'RAFIA Y EMPAQUES: 1 folio, 2 partidas');
+  igual(de('HUEVO SAN JUAN').folios.map((f) => [f.folio, f.material, f.importe]), [['V-2026-081', 'PEAD', 55392], ['V-2026-083', 'PEAD', 360600], ['V-2026-083', 'PP', 10080], ['V-2026-087', 'PEAD', 68928]], 'detalle por partida, ordenado por folio');
+  const t = A.totalesCobros(grupos, []);
+  igual([t.cobros, t.folios, t.dineroRecibido, t.cuadra], [3, 5, 626011.66, true], 'totales: folios distintos por cobro; montos sin cambio');
 });
 
 let fallos = 0;

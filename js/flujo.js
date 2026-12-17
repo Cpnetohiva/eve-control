@@ -236,7 +236,8 @@ function agruparMovimientosFlujoPorRecibo(movimientos) {
     if (detalle[detalle.length - 1] !== m) return;
     const contraparte = detalle[0].contraparte;
     if (g.tipo === 'cobro') {
-      const folios = detalle.filter((d) => !d.esSobrante).length;
+      // Folios distintos: una venta con varios materiales deja varias partidas con el mismo folio.
+      const folios = new Set(detalle.filter((d) => !d.esSobrante).map((d) => d.folio)).size;
       const conSobrante = detalle.some((d) => d.esSobrante);
       resultado.push({
         origen: 'cobro_agrupado', tipo: TIPO_ENTRADA, fecha: m.fecha, fechaRegistro: m.fechaRegistro,

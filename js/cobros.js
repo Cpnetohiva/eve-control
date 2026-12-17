@@ -247,7 +247,7 @@ async function revertirCobroCompleto(clave) {
     window.showError('Este cobro tiene folios sin los datos para localizar su abono (registro anterior a la corrección de reversión). Revierte esos folios desde CxC: en Todos busca al cliente o el folio, abre sus abonos y usa Revertir.');
     return;
   }
-  let aviso = `Se revertirá el cobro completo de ${grupo.cliente} del ${window.formatearFecha(grupo.fecha)}: ${window.formatearMoneda(grupo.dineroRecibido)} (${textoFolios(grupo.folios.length)}).`;
+  let aviso = `Se revertirá el cobro completo de ${grupo.cliente} del ${window.formatearFecha(grupo.fecha)}: ${window.formatearMoneda(grupo.dineroRecibido)} (${textoFolios(grupo.numFolios)}).`;
   if (grupo.quedoAFavor > 0) aviso += `\nIncluye ${window.formatearMoneda(grupo.quedoAFavor)} que quedaron a favor del cliente (si ya se aplicaron a una venta, se bloquea).`;
   if (!window.confirm(`${aviso}\n\n¿Confirmas?`)) return;
   const motivo = window.prompt('Motivo de la reversión del cobro completo (obligatorio):');
@@ -334,7 +334,7 @@ function construirFilaCobro(item, esUso) {
   if (esUso) fila.style.cssText = 'color:#6b7280;background:#f6f7f9';
   const forma = esUso ? item.etiqueta : item.formaPago;
   const monto = esUso ? `${window.formatearMoneda(item.monto)} (no suma)` : window.formatearMoneda(item.dineroRecibido);
-  const folios = textoFolios(item.folios.length) + (!esUso && item.quedoAFavor > 0 ? ' + a favor' : '');
+  const folios = textoFolios(item.numFolios) + (!esUso && item.quedoAFavor > 0 ? ' + a favor' : '');
   [window.formatearFecha(item.fecha), item.cliente, monto, folios, forma].forEach((valor) => {
     const td = document.createElement('td');
     td.textContent = valor;
@@ -483,7 +483,7 @@ function filasCapturaCobros(lineas) {
     filas.push({
       fecha: item.fecha, cliente: item.cliente,
       monto: esUso ? `${window.formatearMoneda(item.monto)} (no suma)` : window.formatearMoneda(item.dineroRecibido),
-      folios: textoFolios(item.folios.length), forma: esUso ? item.etiqueta : item.formaPago
+      folios: textoFolios(item.numFolios), forma: esUso ? item.etiqueta : item.formaPago
     });
     if (!detallesAbiertos.has(item.clave)) return;
     item.folios.forEach((f) => filas.push({ fecha: '', cliente: `↳ ${f.folio} · ${f.material} · ${window.formatearKg(f.kg, f.material)}`, monto: window.formatearMoneda(f.importe), folios: '', forma: '' }));
@@ -551,7 +551,7 @@ function construirFilasCSVCobros(datos, conDesglose) {
     filas.push({
       ...vacio, 'Fecha': item.fecha, 'Cliente': item.cliente, 'Tipo': esUso ? item.etiqueta : 'Cobro',
       'Dinero recibido': esUso ? 0 : item.dineroRecibido, 'Pago folios': esUso ? item.monto : item.pagoFolios, 'Quedó a favor del cliente': esUso ? 0 : item.quedoAFavor,
-      'Folios': item.folios.length, 'Forma de pago': esUso ? '' : item.formaPago, 'Referencia': esUso ? '' : item.referencia
+      'Folios': item.numFolios, 'Forma de pago': esUso ? '' : item.formaPago, 'Referencia': esUso ? '' : item.referencia
     });
     if (!conDesglose) return;
     item.folios.forEach((f) => filas.push({ ...vacio, 'Fecha': item.fecha, 'Cliente': item.cliente, 'Tipo': 'desglose', 'Folio': f.folio, 'Material': f.material, 'Kg': f.kg, 'Importe aplicado': f.importe }));

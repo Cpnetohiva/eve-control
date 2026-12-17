@@ -109,6 +109,27 @@ caso('exportaciones: agrupadas por defecto; con desglose, filas marcadas y total
   igual(csv.find((f) => f.Concepto === 'TOTAL ENTRADAS').Entrada, totales.entradas, 'total de entradas sin el desglose');
 });
 
+caso('folios distintos (datos reales): HUEVO SAN JUAN 02/12 «3 folios» 495,000.00; MP RECYCLING 10/12 y RAFIA Y EMPAQUES 11/12 «1 folio»; saldo sin cambio', () => {
+  const w = crearContexto();
+  const cobros = [
+    cobro('p1', 'HUEVO SAN JUAN', 'V-2026-081', 55392, '2026-12-02', 'Cheque', '18:00:00', 'g-h02'),
+    cobro('p2', 'HUEVO SAN JUAN', 'V-2026-083', 360600, '2026-12-02', 'Cheque', '18:00:00', 'g-h02'),
+    cobro('p3', 'HUEVO SAN JUAN', 'V-2026-087', 68928, '2026-12-02', 'Cheque', '18:00:00', 'g-h02'),
+    cobro('p4', 'HUEVO SAN JUAN', 'V-2026-083', 10080, '2026-12-02', 'Cheque', '18:00:00', 'g-h02', { material: 'PP' }),
+    cobro('q1', 'MP RECYCLING', 'V-2026-094', 34215.10, '2026-12-10', 'Efectivo', '16:00:00', 'g-mp10'),
+    cobro('q2', 'MP RECYCLING', 'V-2026-094', 87346.56, '2026-12-10', 'Efectivo', '16:00:00', 'g-mp10', { material: 'PET' }),
+    cobro('r1', 'RAFIA Y EMPAQUES', 'V-2026-071', 5103, '2026-12-11', 'Transferencia', '16:00:00', 'g-raf'),
+    cobro('r2', 'RAFIA Y EMPAQUES', 'V-2026-071', 4347, '2026-12-11', 'Transferencia', '16:00:00', 'g-raf', { material: 'PP' })
+  ];
+  const movs = w.EVE_FLUJO.construirMovimientosFlujo({ cobros, pagos: [], gastos: [], movimientosManuales: DATOS.flujoMovimientos });
+  const lineas = w.EVE_FLUJO.agruparMovimientosFlujoPorRecibo(movs);
+  igual(lineas.filter((m) => m.origen === 'cobro_agrupado').map((m) => [m.concepto, m.folio, m.entrada, m.detalle.length]), [
+    ['Cobro - HUEVO SAN JUAN', '3 folios', 495000, 4], ['Cobro - MP RECYCLING', '1 folio', 121561.66, 2], ['Cobro - RAFIA Y EMPAQUES', '1 folio', 9450, 2]
+  ], 'líneas con folios distintos');
+  igual(lineas.slice(-1)[0].saldo, movs.slice(-1)[0].saldo, 'saldo final: agrupado = sin agrupar');
+  igual(w.EVE_FLUJO.calcularTotalesFlujo(movs).entradas, 626011.66, 'total de entradas sin cambio');
+});
+
 // ── Pantalla ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/vista-captura.js', 'js/reportes.js', 'js/cobros-agrupados.js', 'js/flujo.js'];
 

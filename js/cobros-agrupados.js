@@ -84,6 +84,19 @@ function asignarClavesCobros(cobros) {
   return { claves, gruposHistoricos };
 }
 
+// Una venta con varios materiales deja varias partidas (un documento de cobro por partida) con el mismo folio:
+// el conteo «N folios» es de folios distintos, no de partidas.
+function contarFoliosDistintos(folios) {
+  return new Set((folios || []).map((f) => texto(f.folio))).size;
+}
+
+// Partidas ordenadas por folio (las del mismo folio quedan juntas); dentro del folio se conserva el orden de registro.
+function ordenarPartidasPorFolio(folios) {
+  return (folios || []).map((f, i) => ({ f, i }))
+    .sort((a, b) => texto(a.f.folio).localeCompare(texto(b.f.folio), 'es', { numeric: true }) || a.i - b.i)
+    .map((x) => x.f);
+}
+
 function claveDeCobro(cobro, claves, indice) {
   const id = cobro.id || `idx_${indice}`;
   return claves.get(id) || texto(cobro.grupoPagoId) || `hist_${id}`;
@@ -128,7 +141,8 @@ function construirCobrosAgrupados(cobros, opciones) {
   return Array.from(grupos.values())
     .map((g) => {
       const { centRecibido, centFolios, centAFavor, ...resto } = g;
-      return { ...resto, dineroRecibido: aPesos(centRecibido), pagoFolios: aPesos(centFolios), quedoAFavor: aPesos(centAFavor), centavos: { recibido: centRecibido, folios: centFolios, aFavor: centAFavor } };
+      resto.folios = ordenarPartidasPorFolio(resto.folios);
+      return { ...resto, numFolios: contarFoliosDistintos(resto.folios), dineroRecibido: aPesos(centRecibido), pagoFolios: aPesos(centFolios), quedoAFavor: aPesos(centAFavor), centavos: { recibido: centRecibido, folios: centFolios, aFavor: centAFavor } };
     })
     .sort((a, b) => (a.fecha !== b.fecha ? (a.fecha < b.fecha ? 1 : -1) : (a.fechaRegistro < b.fechaRegistro ? 1 : a.fechaRegistro > b.fechaRegistro ? -1 : 0)));
 }
@@ -165,11 +179,12 @@ function construirUsosSaldoAFavor(cuentasPorCobrar) {
         clave: `uso_${texto(actual[0].abono.abonoId) || texto(actual[0].abono.grupoPagoId) || actual[0].cuenta.id}`,
         fecha: actual[0].abono.fecha, fechaRegistro: texto(actual[actual.length - 1].abono.fechaRegistro),
         cliente: texto(actual[0].cuenta.cliente), monto: aPesos(cent), centavos: cent, etiqueta: ETIQUETA_USO,
-        folios: actual.map((it) => ({
+        folios: ordenarPartidasPorFolio(actual.map((it) => ({
           cxcId: it.cuenta.id, folio: texto(it.cuenta.folio), material: texto(it.cuenta.material), kg: Number(it.cuenta.cantidad) || 0,
           unidad: texto(it.cuenta.unidad), importe: aPesos(aCentavos(it.abono.monto)), grupoPagoId: texto(it.abono.grupoPagoId), abonoId: texto(it.abono.abonoId)
-        }))
+        })))
       });
+      usos[usos.length - 1].numFolios = contarFoliosDistintos(usos[usos.length - 1].folios);
       actual = [];
     };
     lista.forEach((it) => {
@@ -188,7 +203,7 @@ function totalesCobros(grupos, usos) {
     acc.recibido += g.centavos.recibido;
     acc.folios += g.centavos.folios;
     acc.aFavor += g.centavos.aFavor;
-    acc.numFolios += g.folios.length;
+    acc.numFolios += contarFoliosDistintos(g.folios);
     return acc;
   }, { recibido: 0, folios: 0, aFavor: 0, numFolios: 0 });
   const usosCent = (usos || []).reduce((s, u) => s + u.centavos, 0);
@@ -214,7 +229,9 @@ window.EVE_COBROS_AGRUPADOS = {
   construirCobrosAgrupados,
   construirUsosSaldoAFavor,
   esAbonoUsoSaldo,
-  totalesCobros
+  totalesCobros,
+  contarFoliosDistintos,
+  ordenarPartidasPorFolio
 };
 
 })();

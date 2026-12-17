@@ -121,7 +121,7 @@ caso('Todos: HUEVO SAN JUAN 10/12/2026 cheque = 396,000.00 en UN renglón con 2 
   igual(filas.filter((f) => f[1] === 'MP RECYCLING'), [['10/12/2026', 'MP RECYCLING', '$50,000.00', '1 folio', 'Transferencia']], 'MP RECYCLING aparte');
   igual(filas.filter((f) => f[1] === 'ENVASES PLASTICOS'), [['11/12/2026', 'ENVASES PLASTICOS', '$133,560.00', '2 folios', 'Transferencia']], 'ENVASES PLASTICOS');
   await filaCobro(page, 'ENVASES PLASTICOS').locator('.cobro-btn-detalle').click();
-  igual(await detalleVisible(page, 'ENVASES PLASTICOS'), [['Folio', 'Material', 'Kg', 'Importe aplicado'], ['V-2026-092', 'PEAD', '1,000 KG', '$65,940.00'], ['V-2026-090', 'PEAD', '1,000 KG', '$67,620.00'], ['', '', '', '']], 'detalle de ENVASES');
+  igual(await detalleVisible(page, 'ENVASES PLASTICOS'), [['Folio', 'Material', 'Kg', 'Importe aplicado'], ['V-2026-090', 'PEAD', '1,000 KG', '$67,620.00'], ['V-2026-092', 'PEAD', '1,000 KG', '$65,940.00'], ['', '', '', '']], 'detalle de ENVASES');
   await page.close();
 });
 
@@ -214,7 +214,7 @@ caso('exportación CSV agrupada por defecto y con desglose al marcar la opción'
   const [agrupado, desglose] = await page.evaluate(() => window.csvExportados.map((e) => e.filas));
   const huevo = agrupado.filter((f) => f.Cliente === 'HUEVO SAN JUAN');
   igual(huevo.map((f) => [f.Tipo, f['Dinero recibido'], f.Folios, f['Forma de pago']]), [['Cobro', 396000, 2, 'Cheque']], 'agrupado: un renglón');
-  igual(desglose.filter((f) => f.Cliente === 'HUEVO SAN JUAN').map((f) => [f.Tipo, f.Folio, f['Importe aplicado']]), [['Cobro', '', ''], ['desglose', 'V-2026-093', 92778], ['desglose', 'V-2026-087', 303222]], 'con desglose');
+  igual(desglose.filter((f) => f.Cliente === 'HUEVO SAN JUAN').map((f) => [f.Tipo, f.Folio, f['Importe aplicado']]), [['Cobro', '', ''], ['desglose', 'V-2026-087', 303222], ['desglose', 'V-2026-093', 92778]], 'con desglose');
   const total = agrupado.find((f) => f.Cliente === 'TOTAL DEL PERIODO');
   igual(total['Dinero recibido'], 396000 + 50000 + 133560 + 1500, 'total del periodo (sin el uso)');
   await page.close();
@@ -229,7 +229,7 @@ caso('Vista para captura: líneas agrupadas y, si el detalle está abierto, sus 
   const filas = await page.$$eval('#vista-captura-overlay .captura-cuerpo tbody tr', (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent.trim())));
   const i = filas.findIndex((f) => f[1] === 'HUEVO SAN JUAN');
   igual(filas[i], ['10/12/2026', 'HUEVO SAN JUAN', '$396,000.00', '2 folios', 'Cheque'], 'renglón agrupado');
-  igual(filas.slice(i + 1, i + 3).map((f) => [f[1], f[2]]), [['↳ V-2026-093 · PEAD · 1,000 KG', '$92,778.00'], ['↳ V-2026-087 · PEAD · 1,000 KG', '$303,222.00']], 'detalle abierto');
+  igual(filas.slice(i + 1, i + 3).map((f) => [f[1], f[2]]), [['↳ V-2026-087 · PEAD · 1,000 KG', '$303,222.00'], ['↳ V-2026-093 · PEAD · 1,000 KG', '$92,778.00']], 'detalle abierto');
   afirmar(!filas.some((f) => f[1].startsWith('↳ V-2026-092')), 'los detalles cerrados no se muestran');
   afirmar(await page.$$eval('#vista-captura-overlay button', (b) => b.every((x) => x.classList.contains('captura-cerrar'))), 'sin botones de acción');
   await page.close();
@@ -246,6 +246,48 @@ caso('revertidos ocultos y filtro de cliente en Todos', async (browser) => {
   await page.fill('#cbf-cliente', '');
   await page.fill('#cbf-folio', '087');
   igual((await renglones(page)).map((f) => [f[1], f[2]]), [['HUEVO SAN JUAN', '$396,000.00']], 'filtro por folio: sale el cobro completo');
+  await page.close();
+});
+
+function escenarioPartidas() {
+  const partida = (id, cliente, folio, monto, material) => cuenta(id, cliente, folio, monto, [], material);
+  const ventas = [
+    [partida('p1', 'HUEVO SAN JUAN', 'V-2026-081', 55392, 'PEAD'), 'g-h02', '2026-12-02', 'Cheque'],
+    [partida('p2', 'HUEVO SAN JUAN', 'V-2026-083', 360600, 'PEAD'), 'g-h02', '2026-12-02', 'Cheque'],
+    [partida('p3', 'HUEVO SAN JUAN', 'V-2026-087', 68928, 'PEAD'), 'g-h02', '2026-12-02', 'Cheque'],
+    [partida('p4', 'HUEVO SAN JUAN', 'V-2026-083', 10080, 'PP'), 'g-h02', '2026-12-02', 'Cheque'],
+    [partida('q1', 'MP RECYCLING', 'V-2026-094', 34215.10, 'PET'), 'g-mp10', '2026-12-10', 'Efectivo'],
+    [partida('q2', 'MP RECYCLING', 'V-2026-094', 87346.56, 'PEAD'), 'g-mp10', '2026-12-10', 'Efectivo'],
+    [partida('r1', 'RAFIA Y EMPAQUES', 'V-2026-071', 5103, 'RAFIA'), 'g-raf', HOY, 'Transferencia'],
+    [partida('r2', 'RAFIA Y EMPAQUES', 'V-2026-071', 4347, 'PP'), 'g-raf', HOY, 'Transferencia']
+  ];
+  return {
+    cuentas: ventas.map(([c]) => c),
+    cobros: ventas.map(([c, g, fecha, forma]) => cobro('k' + c.id, c, c.total, g, fecha, forma, 0))
+  };
+}
+
+caso('folios distintos (datos reales): HUEVO SAN JUAN 02/12 «3 folios» 495,000.00, MP RECYCLING 10/12 y RAFIA Y EMPAQUES 11/12 «1 folio»; detalle por partida ordenado por folio; CSV y Vista para captura', async (browser) => {
+  const page = await nuevaPagina(browser, escenarioPartidas());
+  await pestana(page, 'Todos');
+  const filas = await renglones(page);
+  igual(filas, [
+    ['11/12/2026', 'RAFIA Y EMPAQUES', '$9,450.00', '1 folio', 'Transferencia'],
+    ['10/12/2026', 'MP RECYCLING', '$121,561.66', '1 folio', 'Efectivo'],
+    ['02/12/2026', 'HUEVO SAN JUAN', '$495,000.00', '3 folios', 'Cheque']
+  ], 'renglones');
+  await filaCobro(page, 'HUEVO SAN JUAN').locator('.cobro-btn-detalle').click();
+  igual((await detalleVisible(page, 'HUEVO SAN JUAN')).slice(1, 5), [
+    ['V-2026-081', 'PEAD', '1,000 KG', '$55,392.00'], ['V-2026-083', 'PEAD', '1,000 KG', '$360,600.00'],
+    ['V-2026-083', 'PP', '1,000 KG', '$10,080.00'], ['V-2026-087', 'PEAD', '1,000 KG', '$68,928.00']
+  ], 'detalle: una partida por renglón, las del mismo folio juntas');
+  await page.click('#cobros-exportar-csv, button:has-text("CSV")');
+  const csv = await page.evaluate(() => window.csvExportados.slice(-1)[0].filas);
+  igual(csv.filter((f) => f.Tipo === 'Cobro').map((f) => [f.Cliente, f.Folios]), [['RAFIA Y EMPAQUES', 1], ['MP RECYCLING', 1], ['HUEVO SAN JUAN', 3]], 'CSV: folios distintos');
+  await page.click('#btn-vista-captura-cobros');
+  const vista = await page.$$eval('#vista-captura-overlay .captura-cuerpo tbody tr', (rs) => rs.map((r) => [...r.cells].map((c) => c.textContent.trim())));
+  igual(vista.filter((f) => !f[1].startsWith('↳')).map((f) => [f[1], f[3]]), [['HUEVO SAN JUAN', '3 folios'], ['MP RECYCLING', '1 folio'], ['RAFIA Y EMPAQUES', '1 folio']], 'Vista para captura: folios distintos');
+  igual(vista.filter((f) => f[1].startsWith('↳')).length, 4, 'Vista para captura: las 4 partidas del detalle abierto');
   await page.close();
 });
 
