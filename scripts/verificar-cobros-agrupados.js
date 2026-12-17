@@ -40,6 +40,56 @@ const DICIEMBRE = [
   cobro('e2', { cliente: 'ENVASES PLASTICOS', folio: 'V-2026-090', pagado: 67620, referencia: 'Transferencia', referenciaDeposito: 'SPEI 123', grupoPagoId: 'g-env', fecha: '2026-12-11', fechaRegistro: '2026-12-11T15:00:00.000Z' })
 ];
 
+caso('HUEVO SAN JUAN 10/12/2026 cheque: un solo cobro de 396,000.00 con 2 folios aunque MP RECYCLING quedó en medio', () => {
+  const w = crearContexto();
+  const grupos = w.EVE_COBROS_AGRUPADOS.construirCobrosAgrupados(DICIEMBRE);
+  const huevo = grupos.filter((g) => g.cliente === 'HUEVO SAN JUAN');
+  igual(huevo.length, 1, 'un renglón');
+  igual([huevo[0].fecha, huevo[0].formaPago, huevo[0].dineroRecibido, huevo[0].pagoFolios, huevo[0].quedoAFavor], ['2026-12-10', 'Cheque', 396000, 396000, 0], 'cifras');
+  igual(huevo[0].folios.map((f) => [f.folio, f.material, f.kg, f.importe]), [['V-2026-093', 'PEAD', 1000, 92778], ['V-2026-087', 'PEAD', 1000, 303222]], 'folios');
+  igual(grupos.length, 3, 'tres cobros en total (HUEVO, MP, ENVASES)');
+});
+
+caso('ENVASES PLASTICOS 11/12/2026 transferencia: V-2026-092 65,940.00 + V-2026-090 67,620.00 = 133,560.00 con su referencia', () => {
+  const w = crearContexto();
+  const env = w.EVE_COBROS_AGRUPADOS.construirCobrosAgrupados(DICIEMBRE).find((g) => g.cliente === 'ENVASES PLASTICOS');
+  igual([env.dineroRecibido, env.formaPago, env.referencia, env.folios.length], [133560, 'Transferencia', 'SPEI 123', 2], 'cobro');
+  igual(env.folios.map((f) => [f.folio, f.importe]), [['V-2026-092', 65940], ['V-2026-090', 67620]], 'folios');
+});
+
+caso('cobro con sobrante: Quedó a favor del cliente y Pago folios + Quedó a favor = Dinero recibido (centavos)', () => {
+  const w = crearContexto();
+  const datos = [
+    cobro('s1', { cliente: 'ACME', folio: 'V-1', pagado: 1000.10, grupoPagoId: 'g-s' }),
+    cobro('s2', { cliente: 'ACME', folio: 'V-2', pagado: 2000.20, grupoPagoId: 'g-s' }),
+    cobro('s3', { cliente: 'ACME', folio: '', cxcId: '', material: '', cantidad: 0, pagado: 499.70, origen: 'anticipo', grupoPagoId: 'g-s' })
+  ];
+  const [g] = w.EVE_COBROS_AGRUPADOS.construirCobrosAgrupados(datos);
+  igual([g.dineroRecibido, g.pagoFolios, g.quedoAFavor, g.folios.length], [3500, 3000.3, 499.7, 2], 'cifras');
+  igual(g.centavos.folios + g.centavos.aFavor, g.centavos.recibido, 'identidad en centavos');
+  const t = w.EVE_COBROS_AGRUPADOS.totalesCobros([g], []);
+  igual([t.cuadra, t.dineroRecibido], [true, 3500], 'totales cuadran');
+});
+
+caso('uso de saldo a favor: va aparte, con su etiqueta, y nunca suma a Dinero recibido', () => {
+  const w = crearContexto();
+  const cuentas = [
+    { id: 'c1', cliente: 'ACME', folio: 'V-9', material: 'PET', cantidad: 500, unidad: 'KG', abonos: [
+      { monto: 700, fecha: '2026-12-12', referencia: 'Saldo a favor aplicado', fechaRegistro: '2026-12-12T10:00:00.000Z', grupoPagoId: 'u1', abonoId: 'a1' },
+      { monto: 100, fecha: '2026-12-12', referencia: 'Efectivo', fechaRegistro: '2026-12-12T10:00:00.000Z', grupoPagoId: 'g-x', abonoId: 'a2' }
+    ] },
+    { id: 'c2', cliente: 'ACME', folio: 'V-10', material: 'PET', cantidad: 100, unidad: 'KG', abonos: [
+      { monto: 300, fecha: '2026-12-12', referencia: 'Saldo a favor aplicado', fechaRegistro: '2026-12-12T10:00:05.000Z', grupoPagoId: 'u2', abonoId: 'a3' }
+    ] }
+  ];
+  const A = w.EVE_COBROS_AGRUPADOS;
+  const usos = A.construirUsosSaldoAFavor(cuentas);
+  igual(usos.map((u) => [u.cliente, u.monto, u.etiqueta, u.folios.map((f) => f.folio)]), [['ACME', 1000, 'Uso de saldo a favor (sin dinero nuevo)', ['V-9', 'V-10']]], 'un uso con 2 folios');
+  const grupos = A.construirCobrosAgrupados([cobro('x', { cliente: 'ACME', folio: 'V-9', pagado: 100, grupoPagoId: 'g-x', fecha: '2026-12-12' })]);
+  const t = A.totalesCobros(grupos, usos);
+  igual([t.dineroRecibido, t.usoSaldoAFavor], [100, 1000], 'el uso no suma a Dinero recibido');
+});
+
 caso('históricos sin grupoPagoId: mismo cliente + fecha + forma + ≤120 s se agrupan; se cuenta cuántos grupos se formaron', () => {
   const w = crearContexto();
   const h = (id, seg, extra) => cobro(id, { cliente: 'VIEJO', folio: 'F' + id, pagado: 100, fechaRegistro: new Date(Date.UTC(2026, 9, 1, 12, 0, seg)).toISOString(), fecha: '2026-10-01', ...extra });
@@ -52,11 +102,19 @@ caso('históricos sin grupoPagoId: mismo cliente + fecha + forma + ≤120 s se a
   ];
   const A = w.EVE_COBROS_AGRUPADOS;
   igual(A.asignarClavesCobros(datos).gruposHistoricos, 2, 'grupos históricos formados');
-  const { claves } = A.asignarClavesCobros(datos);
-  const grupo = (ids) => new Set(ids.map((id) => claves.get(id))).size;
-  igual([grupo(['1', '2', '3']), grupo(['3', '4']), grupo(['4', '5']), grupo(['6', '7']), grupo(['8', '1'])], [1, 2, 2, 1, 2], 'claves por grupo');
-  igual(claves.get('1'), 'hist_1', 'clave del grupo = primer cobro');
+  const grupos = A.construirCobrosAgrupados(datos);
+  const porCliente = (c) => grupos.filter((g) => g.cliente === c).map((g) => g.folios.map((f) => f.folio).sort().join('+')).sort();
+  igual(porCliente('VIEJO'), ['F1+F2+F3', 'F4', 'F5', 'F8'], 'grupos de VIEJO');
+  igual(porCliente('OTRO'), ['F6+F7'], 'grupo de OTRO');
+  afirmar(grupos.every((g) => g.historico), 'marcados como históricos');
   igual(datos.every((d) => d.grupoPagoId === undefined), true, 'no modifica los documentos');
+});
+
+caso('cobros revertidos no cuentan (por defecto) y el grupo conserva el resto', () => {
+  const w = crearContexto();
+  const datos = DICIEMBRE.map((c) => (c.id === 'h1' ? { ...c, revertido: true } : c));
+  const huevo = w.EVE_COBROS_AGRUPADOS.construirCobrosAgrupados(datos).find((g) => g.cliente === 'HUEVO SAN JUAN');
+  igual([huevo.dineroRecibido, huevo.folios.length], [303222, 1], 'sin el revertido');
 });
 
 caso('forma de pago normalizada desde referencia', () => {

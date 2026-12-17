@@ -20,6 +20,8 @@ const VENTANA_HISTORICO_SEG = 120;
 const PREFIJO_USO_SALDO = 'Saldo a favor aplicado';
 const ETIQUETA_USO = 'Uso de saldo a favor (sin dinero nuevo)';
 
+const aCentavos = (valor) => Math.round((Number(valor) || 0) * 100);
+const aPesos = (centavos) => centavos / 100;
 const texto = (valor) => (valor == null ? '' : String(valor)).trim();
 
 function normalizarClienteCobro(nombre) {
@@ -82,6 +84,121 @@ function asignarClavesCobros(cobros) {
   return { claves, gruposHistoricos };
 }
 
+function claveDeCobro(cobro, claves, indice) {
+  const id = cobro.id || `idx_${indice}`;
+  return claves.get(id) || texto(cobro.grupoPagoId) || `hist_${id}`;
+}
+
+// A2. Un objeto por cobro (dinero nuevo), del más reciente al más antiguo:
+// { clave, grupoPagoId, historico, fecha, fechaRegistro, cliente, formaPago, referencia, dineroRecibido, pagoFolios,
+//   quedoAFavor, folios: [{ cobroId, cxcId, folio, material, kg, unidad, importe }], anticipoIds: [], cobroIds: [] }
+// opciones.incluirRevertidos (false por defecto): los cobros revertidos no cuentan.
+function construirCobrosAgrupados(cobros, opciones) {
+  const op = opciones || {};
+  const lista = cobros || [];
+  const { claves } = asignarClavesCobros(lista);
+  const grupos = new Map();
+  lista.forEach((c, indice) => {
+    if (c.revertido && !op.incluirRevertidos) return;
+    const clave = claveDeCobro(c, claves, indice);
+    if (!grupos.has(clave)) {
+      grupos.set(clave, {
+        clave, grupoPagoId: texto(c.grupoPagoId), historico: !texto(c.grupoPagoId), fecha: c.fecha, fechaRegistro: texto(c.fechaRegistro),
+        cliente: texto(c.cliente), formaPago: formaPagoCobro(c), referencia: texto(c.referenciaDeposito),
+        centRecibido: 0, centFolios: 0, centAFavor: 0, folios: [], anticipoIds: [], cobroIds: []
+      });
+    }
+    const g = grupos.get(clave);
+    const cent = aCentavos(c.pagado);
+    g.centRecibido += cent;
+    g.cobroIds.push(c.id);
+    if (!g.referencia && texto(c.referenciaDeposito)) g.referencia = texto(c.referenciaDeposito);
+    if (texto(c.fechaRegistro) > g.fechaRegistro) g.fechaRegistro = texto(c.fechaRegistro);
+    if (c.origen === 'anticipo') {
+      g.centAFavor += cent;
+      g.anticipoIds.push(c.id);
+    } else {
+      g.centFolios += cent;
+      g.folios.push({
+        cobroId: c.id, cxcId: texto(c.cxcId), folio: texto(c.folio), material: texto(c.material),
+        kg: Number(c.cantidad) || 0, unidad: texto(c.unidad), importe: aPesos(cent), centavos: cent
+      });
+    }
+  });
+  return Array.from(grupos.values())
+    .map((g) => {
+      const { centRecibido, centFolios, centAFavor, ...resto } = g;
+      return { ...resto, dineroRecibido: aPesos(centRecibido), pagoFolios: aPesos(centFolios), quedoAFavor: aPesos(centAFavor), centavos: { recibido: centRecibido, folios: centFolios, aFavor: centAFavor } };
+    })
+    .sort((a, b) => (a.fecha !== b.fecha ? (a.fecha < b.fecha ? 1 : -1) : (a.fechaRegistro < b.fechaRegistro ? 1 : a.fechaRegistro > b.fechaRegistro ? -1 : 0)));
+}
+
+function esAbonoUsoSaldo(abono) {
+  return texto(abono && abono.referencia).startsWith(PREFIJO_USO_SALDO);
+}
+
+// Usos de saldo a favor (sin dinero nuevo), leídos de los abonos vigentes de CxC. Se agrupan por cliente + fecha + registro
+// dentro de la misma ventana de 120 s (una aplicación manual de varios folios sale en un solo renglón).
+// [{ clave, fecha, fechaRegistro, cliente, monto, folios: [{ cxcId, folio, material, kg, unidad, importe, grupoPagoId, abonoId }] }]
+function construirUsosSaldoAFavor(cuentasPorCobrar) {
+  const items = [];
+  (cuentasPorCobrar || []).forEach((cuenta) => {
+    (cuenta.abonos || []).forEach((abono) => {
+      if (!esAbonoUsoSaldo(abono)) return;
+      items.push({ cuenta, abono, ms: msRegistro(abono), cliente: normalizarClienteCobro(cuenta.cliente) });
+    });
+  });
+  const cubetas = new Map();
+  items.forEach((it) => {
+    const k = `${it.cliente}|${it.abono.fecha}`;
+    if (!cubetas.has(k)) cubetas.set(k, []);
+    cubetas.get(k).push(it);
+  });
+  const usos = [];
+  cubetas.forEach((lista) => {
+    lista.sort((a, b) => (a.ms || 0) - (b.ms || 0));
+    let actual = [];
+    const cerrar = () => {
+      if (actual.length === 0) return;
+      const cent = actual.reduce((s, it) => s + aCentavos(it.abono.monto), 0);
+      usos.push({
+        clave: `uso_${texto(actual[0].abono.abonoId) || texto(actual[0].abono.grupoPagoId) || actual[0].cuenta.id}`,
+        fecha: actual[0].abono.fecha, fechaRegistro: texto(actual[actual.length - 1].abono.fechaRegistro),
+        cliente: texto(actual[0].cuenta.cliente), monto: aPesos(cent), centavos: cent, etiqueta: ETIQUETA_USO,
+        folios: actual.map((it) => ({
+          cxcId: it.cuenta.id, folio: texto(it.cuenta.folio), material: texto(it.cuenta.material), kg: Number(it.cuenta.cantidad) || 0,
+          unidad: texto(it.cuenta.unidad), importe: aPesos(aCentavos(it.abono.monto)), grupoPagoId: texto(it.abono.grupoPagoId), abonoId: texto(it.abono.abonoId)
+        }))
+      });
+      actual = [];
+    };
+    lista.forEach((it) => {
+      const ultimo = actual[actual.length - 1];
+      if (ultimo && (it.ms === null || ultimo.ms === null || it.ms - ultimo.ms > VENTANA_HISTORICO_SEG * 1000)) cerrar();
+      actual.push(it);
+    });
+    cerrar();
+  });
+  return usos.sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0));
+}
+
+// Totales del periodo (solo dinero nuevo; los usos van aparte). Identidad verificada en centavos.
+function totalesCobros(grupos, usos) {
+  const t = (grupos || []).reduce((acc, g) => {
+    acc.recibido += g.centavos.recibido;
+    acc.folios += g.centavos.folios;
+    acc.aFavor += g.centavos.aFavor;
+    acc.numFolios += g.folios.length;
+    return acc;
+  }, { recibido: 0, folios: 0, aFavor: 0, numFolios: 0 });
+  const usosCent = (usos || []).reduce((s, u) => s + u.centavos, 0);
+  return {
+    cobros: (grupos || []).length, folios: t.numFolios,
+    dineroRecibido: aPesos(t.recibido), pagoFolios: aPesos(t.folios), quedoAFavor: aPesos(t.aFavor),
+    usoSaldoAFavor: aPesos(usosCent), cuadra: t.folios + t.aFavor === t.recibido
+  };
+}
+
 // Mapa idCobro -> clave para Flujo de efectivo (mismo criterio que el listado).
 function mapaClavesCobros(cobros) {
   const { claves } = asignarClavesCobros(cobros);
@@ -93,7 +210,11 @@ window.EVE_COBROS_AGRUPADOS = {
   ETIQUETA_USO,
   formaPagoCobro,
   asignarClavesCobros,
-  mapaClavesCobros
+  mapaClavesCobros,
+  construirCobrosAgrupados,
+  construirUsosSaldoAFavor,
+  esAbonoUsoSaldo,
+  totalesCobros
 };
 
 })();
