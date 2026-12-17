@@ -12,7 +12,7 @@ function extraer(nombre) {
   const j = src.indexOf('\n}\n', i);
   return src.slice(i, j + 3);
 }
-const cod = ['calcularStats', 'filtrarPorHoy', 'filtrarPorSemana', 'filtrarPorMes', 'dentroDeRangoFecha', 'aplicarFiltrosTodos', 'obtenerRegistrosParaTab', 'construirFilasCSVCobros', 'construirFilaTabla'].map(extraer).join('\n');
+const cod = "const motor = () => window.EVE_COBROS_AGRUPADOS;\n" + ['calcularStats', 'dentroDeRangoFecha', 'enPeriodo', 'pasaFiltrosTodos', 'obtenerGruposDelPeriodo', 'obtenerRegistrosParaTab', 'lineasOrdenadas', 'construirFilasCSVCobros'].map(extraer).join('\n');
 const doc = { createElement: () => ({ appendChild() {}, addEventListener() {}, style: {}, set textContent(v) { this._t = v; } }) };
 const ctx = {
   window: { EVE: { cobros: [
@@ -22,14 +22,19 @@ const ctx = {
     formatearKg: String, formatearMoneda: String, puedeEscribir: () => true },
   document: doc, tabActiva: 'hoy', filtros: { folio: '', desde: '', hasta: '', cliente: '', material: '' }
 };
+// El listado agrupa con el motor real (js/cobros-agrupados.js), que se carga en el mismo contexto.
+ctx.window.window = ctx.window;
+ctx.window.dentroDeUltimos30Dias = () => true;
 vm.createContext(ctx);
-vm.runInContext(cod + '\nthis.f = { obtenerRegistrosParaTab, construirFilasCSVCobros, calcularStats };', ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'cobros-agrupados.js'), 'utf8'), ctx);
+vm.runInContext(cod + '\nthis.f = { obtenerRegistrosParaTab, obtenerGruposDelPeriodo, construirFilasCSVCobros, calcularStats };', ctx);
 for (const tab of ['hoy', 'semana', 'mes', 'todos']) {
   ctx.tabActiva = tab;
   const r = ctx.f.obtenerRegistrosParaTab();
   afirmar(r.length === 1 && r[0].id === 'a', `tab ${tab}: solo el cobro vigente`);
   afirmar(ctx.f.calcularStats(r).totalRegistros === 1, `tab ${tab}: conteo sin revertidos`);
-  afirmar(ctx.f.construirFilasCSVCobros(r).length === 1, `tab ${tab}: CSV sin revertidos`);
+  const csv = ctx.f.construirFilasCSVCobros(ctx.f.obtenerGruposDelPeriodo(), true);
+  afirmar(csv.filter((fila) => fila.Tipo === 'desglose').length === 1 && csv[0]['Dinero recibido'] === 100, `tab ${tab}: CSV sin revertidos`);
 }
 afirmar(!src.includes('↩️ Revertido') && !src.includes('line-through'), 'sin chip Revertido ni estilo tachado');
 afirmar(ctx.window.EVE.cobros.length === 2, 'los revertidos siguen en memoria (no se borran)');

@@ -75,7 +75,7 @@ const fechas = (campo, extra) => Object.entries(D).map(([clave, f]) => ({ id: 'r
 
 const MODULOS = [
   {
-    nombre: 'Cobros', id: 'cobros', scripts: ['js/cobros.js'], stats: '#cobros-stats', tabs: '.destaraje-subtabs',
+    nombre: 'Cobros', id: 'cobros', scripts: ['js/cobros-agrupados.js', 'js/cobros.js'], stats: '#cobros-stats', tabs: '.destaraje-subtabs',
     datos: () => ({ cobros: fechas('fecha', (c) => ({ cliente: 'ACME', folio: 'V-' + c, material: 'PET', cantidad: 1, pagado: 100, iva: 0, revertido: false })), cuentasPorCobrar: [], clientes: [] })
   },
   {

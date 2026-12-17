@@ -12,7 +12,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js', 'js/cobros.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js', 'js/cobros-agrupados.js', 'js/cobros.js'];
 const HOY = '2026-11-02';
 const VIEJA = '2026-01-10';
 
@@ -195,11 +195,12 @@ caso('Cobros Todos: la columna Cliente y el filtro de cliente ya existían; ahor
   const page = await nuevaPagina(browser, 'cobros', { cobros });
   await page.locator('#main-content .tabs button', { hasText: 'Todos' }).click();
   igual((await page.$$eval('#cobros-tabla', (t) => t.length)), 1, 'una sola tabla');
-  igual(await page.$$eval('#main-content thead th', (ths) => ths.map((t) => t.textContent.trim()).slice(0, 3)), ['Folio', 'Cliente', 'Material'], 'columna Cliente visible');
+  igual(await page.$$eval('#main-content thead th', (ths) => ths.map((t) => t.textContent.trim()).slice(0, 3)), ['Fecha', 'Cliente', 'Dinero recibido'], 'columna Cliente visible (listado agrupado por cobro)');
   igual(await page.$$eval('#cbf-cliente', (x) => x.length), 1, 'un solo campo de filtro por cliente (no se duplicó)');
   igual(await page.getAttribute('#cbf-cliente', 'list'), 'cbf-clientes', 'enlazado a sus sugerencias');
   igual(await page.$$eval('#cbf-clientes option', (os) => os.map((o) => o.value)), ['ACME', 'BETA SA', 'CHINOS QUERETARO', 'ZETA'], 'sugerencias: CxC más los clientes de los cobros');
-  const filas = () => page.$$eval('#cobros-tabla tr', (rs) => rs.map((r) => r.cells[0] ? r.cells[0].textContent.trim() : '').filter(Boolean).sort());
+  // Listado agrupado por cobro: los folios están en los renglones del detalle (celda 1).
+  const filas = () => page.$$eval('#cobros-tabla tr.cobro-detalle-folio', (rs) => rs.map((r) => r.cells[1].textContent.trim()).filter(Boolean).sort());
   igual(await filas(), ['V-2026-045', 'V-2026-100'], 'sin filtro (los anticipos sin folio salen con folio vacío)');
   await page.fill('#cbf-cliente', 'chinos');
   igual(await filas(), ['V-2026-045'], 'filtra por cliente, sin límite de fecha');

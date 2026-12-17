@@ -12,7 +12,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js', 'js/cobros.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js', 'js/cobros-agrupados.js', 'js/cobros.js'];
 const HOY = '2026-11-02';
 const MSG_CONSUMIDO = 'Este anticipo ya fue aplicado a otra cuenta. Revierte primero ese abono';
 
@@ -75,13 +75,17 @@ async function nuevaPagina(browser, { cuentas, cobros, clientes = [], escritura 
     window.prompt = (t) => { window.prompts.push(t); return window.respuestaPrompt; };
     window.EVE = { currentUser: { username: 'prueba' }, cuentasPorCobrar: copia(cs), clientes: copia(cl), cobros: copia(co), ventas: [], registrosVentas: [], proveedores: [] };
     window.EVE_MODULES.cobros.render(document.getElementById('main-content'));
+    // Listado agrupado: se abre el detalle de cada cobro (queda abierto en los re-render) para llegar a los botones por folio.
+    document.querySelectorAll('#cobros-tabla .cobro-btn-detalle').forEach((b) => b.click());
   }, { cs: cuentas, co: cobros, cl: clientes, escritura, hoy: HOY });
   return page;
 }
 
-const filaDe = (page, folio) => page.locator('#cobros-tabla tr', { hasText: folio });
+// Renglones del detalle: uno por folio (celda 1 = folio) y «Quedó a favor del cliente» para el sobrante o el anticipo.
+const FILAS_DETALLE = '#cobros-tabla tr.cobro-detalle-folio, #cobros-tabla tr.cobro-detalle-a-favor';
+const filaDe = (page, folio) => page.locator(FILAS_DETALLE, { hasText: folio });
 const botonesDeFila = (page, folio) => filaDe(page, folio).locator('button').allTextContents();
-const folios = (page) => page.$$eval('#cobros-tabla tr', (rs) => rs.map((r) => (r.cells[0] ? r.cells[0].textContent.trim() : '')).filter((f) => f && f !== 'Sin registros').sort());
+const folios = (page) => page.$$eval(FILAS_DETALLE, (rs) => rs.map((r) => r.cells[1].textContent.trim()).sort());
 
 caso('cobro por folio: Revertir en lugar de Eliminar; ejecuta el flujo de CxC y el cobro desaparece de la lista', async (browser) => {
   const c1 = cuenta('c1', 'V-1', 1000, [abono('a1', 1000, 'g1')]);
@@ -95,7 +99,7 @@ caso('cobro por folio: Revertir en lugar de Eliminar; ejecuta el flujo de CxC y 
   const r = await page.evaluate(() => ({ c: window.guardado.cuentas_por_cobrar.get('c1'), k: window.guardado.cobros.get('k1'), mem: window.EVE.cuentasPorCobrar[0] }));
   igual([r.c.saldo, r.c.abonos.length, r.c.abonosRevertidos.length, r.c.abonosRevertidos[0].motivo, r.k.revertido, r.k.revertidoMotivo, r.mem.saldo], [1000, 0, 1, 'error de captura', true, 'error de captura', 1000], 'mismo resultado que el Revertir de CxC');
   igual(await folios(page), [], 'la lista oculta el cobro revertido');
-  afirmar((await page.textContent('#cobros-stats')).includes('Registros: 0'), 'el conteo se actualiza');
+  afirmar((await page.textContent('#cobros-stats')).includes('Cobros: 0'), 'el conteo se actualiza');
   await page.close();
 });
 
@@ -131,8 +135,8 @@ caso('pago general con sobrante: el aviso lo menciona y se revierten el cobro, e
     cuentas: [c1], cobros: [cobro('k1', c1, 1000, 'g1', { origen: 'cxc_cobro_general' }), anticipoCobro('k2', 250, 'g1')],
     clientes: [{ id: 'ACME', nombre: 'ACME', saldoAFavor: [mov(250, 'g1', 'Sobrante de cobro')] }]
   });
-  igual(await botonesDeFila(page, 'V-1'), ['Revertir', 'Revertir'], 'el cobro y su anticipo tienen Revertir');
-  await page.locator('#cobros-tabla tr', { hasText: 'PET' }).first().locator('button').click();
+  igual([await botonesDeFila(page, 'V-1'), await botonesDeFila(page, 'Quedó a favor')], [['Revertir'], ['Revertir']], 'el cobro y su anticipo tienen Revertir');
+  await page.locator('#cobros-tabla tr.cobro-detalle-folio', { hasText: 'PET' }).first().locator('button').click();
   await page.waitForFunction(() => window.mensajes.exito.length > 0 || window.mensajes.error.length > 0);
   const aviso = await page.evaluate(() => window.prompts[0]);
   afirmar(aviso.includes('$250.00') && aviso.includes('saldo a favor de ACME') && aviso.includes('mismo pago'), 'el aviso menciona el sobrante: ' + aviso);
@@ -149,7 +153,7 @@ caso('grupo con anticipo ya aplicado: se bloquea con el mensaje de CxP y no camb
     cuentas: [c1, c2], cobros: [cobro('k1', c1, 1000, 'g1', { origen: 'cxc_cobro_general' }), anticipoCobro('k2', 250, 'g1')],
     clientes: [{ id: 'ACME', nombre: 'ACME', saldoAFavor: [mov(250, 'g1', 'Sobrante de cobro'), mov(-200, 'gA', 'Aplicado a V-2')] }]
   });
-  await page.locator('#cobros-tabla tr', { hasText: 'PET' }).first().locator('button').click();
+  await page.locator('#cobros-tabla tr.cobro-detalle-folio', { hasText: 'PET' }).first().locator('button').click();
   await page.waitForFunction(() => window.mensajes.error.length > 0);
   afirmar((await page.evaluate(() => window.mensajes.error[0])).includes(MSG_CONSUMIDO), 'mensaje de bloqueo');
   const r = await page.evaluate(() => ({ k1: window.guardado.cobros.get('k1').revertido, k2: window.guardado.cobros.get('k2').revertido, abonos: window.guardado.cuentas_por_cobrar.get('c1').abonos.length, movs: window.guardado.clientes.get('ACME').saldoAFavor.map((m) => m.revertido) }));
@@ -181,10 +185,10 @@ caso('cobro sin vínculo conserva Eliminar; los anticipos conservan Revertir; si
     clientes: [{ id: 'ACME', nombre: 'ACME', saldoAFavor: [mov(250, 'g1', 'Anticipo de cliente')] }]
   });
   igual(await botonesDeFila(page, 'V-9'), ['Eliminar'], 'cobro suelto: Eliminar');
-  igual(await botonesDeFila(page, 'V-1'), ['Revertir'], 'anticipo: Revertir (no Eliminar)');
+  igual(await botonesDeFila(page, 'Quedó a favor'), ['Revertir'], 'anticipo: Revertir (no Eliminar)');
   await page.close();
   const sinPermiso = await nuevaPagina(browser, { cuentas: [c1], cobros: [suelto, anticipoCobro('k2', 250, 'g1')], clientes: [{ id: 'ACME', nombre: 'ACME', saldoAFavor: [mov(250, 'g1', 'x')] }], escritura: false });
-  igual(await sinPermiso.$$eval('#cobros-tabla button', (b) => b.length), 0, 'sin escritura en cxc no hay botones');
+  igual(await sinPermiso.$$eval('#cobros-tabla button:not(.cobro-btn-detalle)', (b) => b.length), 0, 'sin escritura en cxc no hay botones');
   await sinPermiso.close();
 });
 
@@ -198,7 +202,7 @@ caso('revertir desde Cobros y desde el detalle de CxC dan el mismo resultado (mi
   })));
   const quitaFechas = (e) => JSON.parse(JSON.stringify(e, (k, v) => (k === 'fechaReversion' ? undefined : v)));
   const a = await nuevaPagina(browser, arma());
-  await a.locator('#cobros-tabla tr', { hasText: 'PET' }).first().locator('button').click();
+  await a.locator('#cobros-tabla tr.cobro-detalle-folio', { hasText: 'PET' }).first().locator('button').click();
   await a.waitForFunction(() => window.mensajes.exito.length > 0);
   const viaCobros = quitaFechas(await estado(a));
   const b = await nuevaPagina(browser, arma());
