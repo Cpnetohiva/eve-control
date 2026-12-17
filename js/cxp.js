@@ -2605,6 +2605,8 @@ function crearTarjetaProveedorCxP(grupo, opcionesExportar) {
     }
     if (opcionesExportar) {
       tarjeta.appendChild(crearBarraExportarEstadoCuentaCxP(grupo, opcionesExportar));
+      // Estado de cuenta sencillo (js/estado-cuenta-proveedor.js): botón aparte, el estado de cuenta de arriba no cambia.
+      if (window.EVE_ESTADO_CUENTA_SENCILLO) tarjeta.appendChild(window.EVE_ESTADO_CUENTA_SENCILLO.crearBoton(grupo.proveedor));
     }
   }
 

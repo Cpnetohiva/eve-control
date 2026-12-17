@@ -57,9 +57,13 @@ function enRango(fecha, desde, hasta) {
 
 // Recibos de recibos_pago + pagos agrupados sin recibo guardado. Cada uno: { id, origen, proveedor, fecha, timestamp, grupoPagoId,
 // pagoTicketsC, quedoAnticipoC, numTickets, formaPago, revertido, recibo (el documento original si existe) }.
-function construirRecibosBase(recibos, pagos) {
+// incluirPagosSueltos: también los pagos SIN grupoPagoId (pagos manuales antiguos o capturados en Pagos), uno por documento, origen
+// 'pago_suelto'. Son dinero entregado igual que un recibo; los reportes de Fase 2 los incluyen para cuadrar con Flujo y con CxP.
+function construirRecibosBase(recibos, pagos, incluirPagosSueltos) {
   const pagosPorGrupo = new Map();
+  const sueltos = [];
   (pagos || []).forEach((p) => {
+    if (p && !p.grupoPagoId && incluirPagosSueltos && !p.revertido) sueltos.push(p);
     if (!p || !p.grupoPagoId) return;
     const lista = pagosPorGrupo.get(p.grupoPagoId) || [];
     lista.push(p);
@@ -74,9 +78,12 @@ function construirRecibosBase(recibos, pagos) {
     const sumaTickets = tickets.reduce((s, t) => s + centavos(t.monto !== undefined ? t.monto : t.montoAsignado), 0);
     const pagoTicketsC = r.totalPago !== undefined && r.totalPago !== null ? centavos(r.totalPago) : sumaTickets;
     const pagosGrupo = r.grupoPagoId ? (pagosPorGrupo.get(r.grupoPagoId) || []) : [];
+    // dineroEntregado guardado (desde la Fase 2): debe ser exactamente Pago tickets + Quedó de anticipo; los recibos viejos no lo traen.
+    const guardadoC = r.dineroEntregado !== undefined && r.dineroEntregado !== null ? centavos(r.dineroEntregado) : null;
     base.push({
       id: r.id || `recibo_${i}`,
       origen: 'recibo',
+      dineroGuardadoC: guardadoC,
       proveedor: normalizarNombre(r.proveedor),
       fecha: normalizarFecha(r.fecha),
       timestamp: String(r.timestamp || ''),
@@ -106,6 +113,24 @@ function construirRecibosBase(recibos, pagos) {
       pagoTicketsC: deTickets.reduce((s, p) => s + centavos(p.pagado), 0),
       quedoAnticipoC: anticipos.reduce((s, p) => s + centavos(p.pagado), 0),
       numTickets: new Set(deTickets.map((p) => String(p.ticket))).size,
+      formaPago: '',
+      revertido: false,
+      diferenciaTicketsC: 0,
+      recibo: null
+    });
+  });
+  sueltos.forEach((p, i) => {
+    const esAnticipo = p.origen === 'anticipo';
+    base.push({
+      id: `pago_${p.id || i}`,
+      origen: 'pago_suelto',
+      proveedor: normalizarNombre(p.proveedor),
+      fecha: normalizarFecha(p.fecha),
+      timestamp: String(p.fechaRegistro || ''),
+      grupoPagoId: '',
+      pagoTicketsC: esAnticipo ? 0 : centavos(p.pagado),
+      quedoAnticipoC: esAnticipo ? centavos(p.pagado) : 0,
+      numTickets: esAnticipo || !p.ticket ? 0 : 1,
       formaPago: '',
       revertido: false,
       diferenciaTicketsC: 0,
@@ -171,8 +196,10 @@ function calcularProveedor(nombre, recibosBase, movimientos, desde, hasta) {
         anticipoDespues: pesos(antesC + anticipoMovC),
         // El anticipo del recibo y su movimiento en saldo a favor deben ser iguales; si no, se marca para revisión.
         anticipoRegistrado: pesos(anticipoMovC),
-        cuadraAnticipo: r.revertido || anticipoMovC === r.quedoAnticipoC,
+        cuadraAnticipo: r.revertido || r.origen === 'pago_suelto' || anticipoMovC === r.quedoAnticipoC,
         diferenciaTickets: pesos(r.diferenciaTicketsC),
+        dineroEntregadoGuardado: r.dineroGuardadoC === null || r.dineroGuardadoC === undefined ? null : pesos(r.dineroGuardadoC),
+        cuadraDineroGuardado: r.dineroGuardadoC === null || r.dineroGuardadoC === undefined || r.dineroGuardadoC === r.pagoTicketsC + r.quedoAnticipoC,
         recibo: r.recibo
       };
     })
@@ -223,7 +250,7 @@ function calcularAnticiposProveedor(datos) {
   const desde = normalizarFecha(d.desde);
   const hasta = normalizarFecha(d.hasta);
   const filtro = d.proveedor ? normalizarNombre(d.proveedor) : '';
-  const recibosBase = construirRecibosBase(d.recibos, d.pagos);
+  const recibosBase = construirRecibosBase(d.recibos, d.pagos, !!d.incluirPagosSueltos);
 
   const movimientosPorProveedor = new Map();
   (d.proveedores || []).forEach((p) => {
@@ -278,12 +305,299 @@ function usaFormatoNuevo(recibo) {
   return normalizarFecha(recibo && recibo.fecha) >= FECHA_FORMATO_NUEVO;
 }
 
+// ── Fase 2: periodos, estado de cuenta sencillo y «¿Dónde está el dinero?» ────────────────────────────────────────────────────
+// Todo lo que sigue usa calcularAnticiposProveedor; no hay otra fórmula de dinero entregado, pago tickets, anticipo ni uso de anticipo.
+// Este archivo no depende de utils.js (lo incluye también el Dashboard Ejecutivo de socios), así que el periodo se calcula aquí.
+
+const PERIODOS = [
+  { valor: 'semana', etiqueta: 'Esta semana' },
+  { valor: 'semana_pasada', etiqueta: 'Semana pasada' },
+  { valor: 'mes', etiqueta: 'Este mes' },
+  { valor: 'mes_pasado', etiqueta: 'Mes pasado' },
+  { valor: 'personalizado', etiqueta: 'Personalizado' }
+];
+
+function sumarDias(fechaISO, dias) {
+  const f = new Date(`${fechaISO}T12:00:00Z`);
+  f.setUTCDate(f.getUTCDate() + dias);
+  return f.toISOString().slice(0, 10);
+}
+
+function diasEntre(desde, hasta) {
+  return Math.round((Date.parse(`${hasta}T12:00:00Z`) - Date.parse(`${desde}T12:00:00Z`)) / 86400000);
+}
+
+function hoyMexico() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+// { desde, hasta } (AAAA-MM-DD). Semana de lunes a domingo (igual que obtenerRangoSemana de utils.js). Personalizado: las fechas dadas.
+function rangoPeriodo(periodo, hoy, desde, hasta) {
+  const fechaHoy = normalizarFecha(hoy) || hoyMexico();
+  const lunes = (fecha) => {
+    const dia = new Date(`${fecha}T12:00:00Z`).getUTCDay(); // 0 = domingo
+    return sumarDias(fecha, -((dia + 6) % 7));
+  };
+  const mes = (anio, m) => ({
+    desde: new Date(Date.UTC(anio, m, 1)).toISOString().slice(0, 10),
+    hasta: new Date(Date.UTC(anio, m + 1, 0)).toISOString().slice(0, 10)
+  });
+  const [anio, numMes] = fechaHoy.split('-').map(Number);
+  switch (periodo) {
+    case 'semana': { const l = lunes(fechaHoy); return { desde: l, hasta: sumarDias(l, 6) }; }
+    case 'semana_pasada': { const l = sumarDias(lunes(fechaHoy), -7); return { desde: l, hasta: sumarDias(l, 6) }; }
+    case 'mes': return mes(anio, numMes - 1);
+    case 'mes_pasado': return mes(anio, numMes - 2);
+    default: return { desde: normalizarFecha(desde), hasta: normalizarFecha(hasta) };
+  }
+}
+
+function esCuentaSaldoInicial(c) {
+  if (typeof window.esCuentaSaldoInicial === 'function') return window.esCuentaSaldoInicial(c);
+  return !!(c && (c.tipo === 'saldo_inicial' || (c.aprobacion && c.aprobacion.tipo === 'saldo_inicial')));
+}
+
+// Estado de cuenta SENCILLO de un proveedor. Solo dos tipos de movimiento:
+//   - entrega: «Entregaste X kg» por el importe COMPLETO del ticket (cuentas_por_pagar.total; una cuenta de saldo inicial es «Saldo anterior»);
+//   - pago:    «Te pagamos» / «Te adelantamos» por el Dinero entregado de cada recibo del motor (incluye pagos generales y pagos sueltos).
+// Los usos de anticipo NO son movimientos (no hay dinero nuevo). Saldo = entregas − dinero entregado: positivo = te debemos, negativo = nos debes.
+// datos: { cuentasPorPagar, recibos, pagos, proveedores, proveedor, desde, hasta, hoy }.
+// Cuadre: el saldo con TODO el historial debe ser exactamente saldo de CxP del proveedor − su anticipo vigente (en centavos).
+function estadoCuentaProveedor(datos) {
+  const d = datos || {};
+  const nombre = normalizarNombre(d.proveedor);
+  const desde = normalizarFecha(d.desde);
+  const hasta = normalizarFecha(d.hasta);
+  const hoy = normalizarFecha(d.hoy) || hoyMexico();
+  const cuentas = (d.cuentasPorPagar || []).filter((c) => c && normalizarNombre(c.proveedor) === nombre);
+  const anticipos = calcularAnticiposProveedor({
+    recibos: d.recibos, pagos: d.pagos, proveedores: d.proveedores, proveedor: nombre, incluirPagosSueltos: true
+  });
+  const delProveedor = anticipos.porProveedor[0] || { anticipoVigente: 0 };
+
+  const movimientos = [
+    ...cuentas.map((c) => {
+      const saldoInicial = esCuentaSaldoInicial(c);
+      return {
+        tipo: 'entrega', fecha: normalizarFecha(c.fechaTicket || c.fecha), orden: 0, clave: String(c.ticket || ''),
+        etiqueta: saldoInicial ? 'Saldo anterior' : 'Entregaste', saldoInicial,
+        ticket: c.ticket || '', material: c.material || '', kg: saldoInicial ? 0 : (Number(c.kg) || 0),
+        importeC: centavos(c.total)
+      };
+    }),
+    ...anticipos.recibos.filter((r) => !r.revertido && centavos(r.dineroEntregado) !== 0).map((r) => ({
+      tipo: 'pago', fecha: r.fecha, orden: 1, clave: String(r.timestamp || ''),
+      etiqueta: r.pagoTickets > 0 ? 'Te pagamos' : 'Te adelantamos',
+      pagoTickets: r.pagoTickets, quedoAnticipo: r.quedoAnticipo, reciboId: r.id,
+      importeC: centavos(r.dineroEntregado)
+    }))
+  ].sort((a, b) => {
+    if (a.fecha !== b.fecha) return a.fecha < b.fecha ? -1 : 1;
+    if (a.orden !== b.orden) return a.orden - b.orden;
+    return a.clave.localeCompare(b.clave, 'es', { numeric: true });
+  });
+
+  let saldoC = 0;
+  let saldoInicialC = 0;
+  let saldoFinalC = 0;
+  let ultimaFecha = '';
+  const enPeriodo = [];
+  const totales = { kg: 0, importeEntregadoC: 0, dineroRecibidoC: 0, tickets: 0 };
+  movimientos.forEach((m) => {
+    saldoC += m.tipo === 'entrega' ? m.importeC : -m.importeC;
+    if (m.fecha > ultimaFecha) ultimaFecha = m.fecha;
+    if (desde && m.fecha < desde) { saldoInicialC = saldoC; saldoFinalC = saldoC; return; }
+    if (hasta && m.fecha > hasta) return;
+    saldoFinalC = saldoC;
+    enPeriodo.push({ ...m, importe: pesos(m.importeC), saldo: pesos(saldoC) });
+    if (m.tipo === 'entrega') {
+      totales.importeEntregadoC += m.importeC;
+      if (!m.saldoInicial) { totales.kg += m.kg; totales.tickets += 1; }
+    } else {
+      totales.dineroRecibidoC += m.importeC;
+    }
+  });
+  if (!desde) saldoInicialC = 0;
+
+  const saldoCxPC = cuentas.reduce((s, c) => s + centavos(c.saldo), 0);
+  const anticipoVigenteC = centavos(delProveedor.anticipoVigente);
+  const esperadoC = saldoCxPC - anticipoVigenteC;
+  const diferenciaC = saldoC - esperadoC;
+  return {
+    proveedor: nombre,
+    desde,
+    hasta,
+    saldoInicial: pesos(saldoInicialC),
+    movimientos: enPeriodo,
+    totales: {
+      kg: Math.round(totales.kg * 100) / 100,
+      tickets: totales.tickets,
+      importeEntregado: pesos(totales.importeEntregadoC),
+      dineroRecibido: pesos(totales.dineroRecibidoC)
+    },
+    saldoFinal: pesos(saldoFinalC),
+    // ¿El saldo final es el de hoy? Solo si no hay movimientos después de `hasta`; si los hay, la pantalla dice «Al dd/mm/aaaa».
+    esSaldoDeHoy: !hasta || hasta >= hoy || ultimaFecha <= hasta,
+    saldoHoy: pesos(saldoC),
+    cuadre: {
+      saldoCxP: pesos(saldoCxPC),
+      anticipoVigente: pesos(anticipoVigenteC),
+      esperado: pesos(esperadoC),
+      calculado: pesos(saldoC),
+      diferencia: pesos(diferenciaC),
+      cuadra: diferenciaC === 0
+    },
+    // Detalle de tickets del periodo (segunda hoja opcional del PDF)
+    tickets: enPeriodo.filter((m) => m.tipo === 'entrega')
+  };
+}
+
+// Te debemos (saldo > 0), Nos debes (saldo < 0) o Estamos a mano. El monto siempre sin signo.
+function textoSaldoProveedor(saldo) {
+  const c = centavos(saldo);
+  if (c > 0) return { clave: 'te_debemos', texto: 'Te debemos', monto: pesos(c) };
+  if (c < 0) return { clave: 'nos_debes', texto: 'Nos debes', monto: pesos(-c) };
+  return { clave: 'a_mano', texto: 'Estamos a mano', monto: 0 };
+}
+
+// Palabras que el estado de cuenta sencillo nunca usa (ni en pantalla, ni en PDF, ni en WhatsApp).
+const PALABRAS_PROHIBIDAS_ESTADO = ['saldo a favor', 'aplicado', 'liquidado', 'abono'];
+
+function contienePalabraProhibida(texto) {
+  const t = String(texto || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return PALABRAS_PROHIBIDAS_ESTADO.find((p) => t.includes(p)) || (/(^|[\s$(])-\s?\$?\d/.test(t) ? 'signo negativo' : '') || '';
+}
+
+// Texto para WhatsApp: máximo 6 líneas, sin palabras prohibidas ni signos negativos.
+// formatoMoneda(pesos) y formatoKg(kg) los da quien llama (formatearMoneda de utils.js en EVE Control).
+function textoWhatsAppEstadoCuenta(estado, formatoMoneda, formatoKg, formatoFecha) {
+  const moneda = formatoMoneda || ((v) => `$${Number(v).toFixed(2)}`);
+  const kg = formatoKg || ((v) => `${Number(v).toLocaleString('es-MX')} kg`);
+  const fecha = formatoFecha || ((f) => f);
+  const inicio = textoSaldoProveedor(estado.saldoInicial);
+  const final = textoSaldoProveedor(estado.saldoFinal);
+  const encabezadoFinal = estado.esSaldoDeHoy ? 'HOY' : `AL ${fecha(estado.hasta)}`;
+  const lineaInicio = inicio.clave === 'te_debemos' ? `Al inicio te debíamos ${moneda(inicio.monto)}`
+    : (inicio.clave === 'nos_debes' ? `Al inicio nos debías ${moneda(inicio.monto)}` : 'Al inicio estábamos a mano');
+  const lineaFinal = final.clave === 'a_mano' ? `${encabezadoFinal} ESTAMOS A MANO` : `${encabezadoFinal} ${final.texto.toUpperCase()} ${moneda(final.monto)}`;
+  return [
+    `Estado de cuenta ${estado.proveedor}`,
+    `Del ${fecha(estado.desde)} al ${fecha(estado.hasta)}`,
+    lineaInicio,
+    `Entregaste ${kg(estado.totales.kg)} por ${moneda(estado.totales.importeEntregado)}`,
+    `Te pagamos ${moneda(estado.totales.dineroRecibido)}`,
+    lineaFinal
+  ].join('\n');
+}
+
+// Anticipo vivo más antiguo (PEPS): los usos de anticipo consumen primero el anticipo más viejo. Devuelve { fecha, pendiente } del
+// primer anticipo con remanente al corte (hasta inclusive), o null si no queda anticipo.
+function anticipoMasAntiguoSinSurtir(movimientos, hasta) {
+  const vivos = [];
+  movimientos.filter((m) => !hasta || m.fechaN <= hasta).forEach((m) => {
+    if (m.montoC > 0) { vivos.push({ fecha: m.fechaN, restanteC: m.montoC }); return; }
+    let porConsumir = -m.montoC;
+    while (porConsumir > 0 && vivos.length > 0) {
+      const usado = Math.min(porConsumir, vivos[0].restanteC);
+      vivos[0].restanteC -= usado;
+      porConsumir -= usado;
+      if (vivos[0].restanteC === 0) vivos.shift();
+    }
+  });
+  return vivos.length > 0 ? { fecha: vivos[0].fecha, pendiente: pesos(vivos.reduce((s, v) => s + v.restanteC, 0)) } : null;
+}
+
+// «¿Dónde está el dinero?» del periodo, para todos los proveedores:
+//   Anticipos al inicio + Dinero entregado a proveedores − Pago tickets − Uso de anticipo (+ otros anticipos sin recibo) = Anticipos al final.
+// Anticipos vivos por proveedor al final: pendiente, fecha del anticipo más antiguo sin surtir (PEPS) y días transcurridos hasta el corte.
+// datos: { recibos, pagos, proveedores, desde, hasta, hoy }. La identidad se comprueba en centavos (diferencia ≠ 0 = error real).
+function dondeEstaElDinero(datos) {
+  const d = datos || {};
+  const desde = normalizarFecha(d.desde);
+  const hasta = normalizarFecha(d.hasta);
+  const hoy = normalizarFecha(d.hoy) || hoyMexico();
+  const corte = hasta && hasta < hoy ? hasta : hoy;
+  const r = calcularAnticiposProveedor({ recibos: d.recibos, pagos: d.pagos, proveedores: d.proveedores, desde, hasta, incluirPagosSueltos: true });
+  const otrosC = r.otrosMovimientos.reduce((s, m) => s + centavos(m.monto), 0);
+  const inicioC = centavos(r.anticipoInicio);
+  const finalC = centavos(r.anticipoFinal);
+  const entregadoC = centavos(r.totales.dineroEntregado);
+  const ticketsC = centavos(r.totales.pagoTickets);
+  const usoC = centavos(r.totales.usoAnticipo);
+  const calculadoC = inicioC + entregadoC - ticketsC - usoC + otrosC;
+
+  const movimientosPorProveedor = new Map();
+  (d.proveedores || []).forEach((p) => {
+    if (!p) return;
+    const n = normalizarNombre(p.nombre || p.id);
+    movimientosPorProveedor.set(n, (movimientosPorProveedor.get(n) || []).concat(Array.isArray(p.saldoAFavor) ? p.saldoAFavor : []));
+  });
+  const vivos = r.porProveedor
+    .filter((p) => centavos(p.anticipoFinal) > 0)
+    .map((p) => {
+      const masAntiguo = anticipoMasAntiguoSinSurtir(movimientosActivos({ saldoAFavor: movimientosPorProveedor.get(p.proveedor) || [] }), hasta);
+      const fecha = masAntiguo ? masAntiguo.fecha : '';
+      return { proveedor: p.proveedor, pendiente: p.anticipoFinal, fechaMasAntigua: fecha, dias: fecha ? Math.max(0, diasEntre(fecha, corte)) : null };
+    })
+    .sort((a, b) => centavos(b.pendiente) - centavos(a.pendiente) || a.proveedor.localeCompare(b.proveedor));
+
+  return {
+    desde,
+    hasta,
+    corte,
+    anticiposInicio: pesos(inicioC),
+    dineroEntregado: pesos(entregadoC),
+    pagoTickets: pesos(ticketsC),
+    quedoAnticipo: r.totales.quedoAnticipo,
+    usoAnticipo: pesos(usoC),
+    otrosAnticipos: pesos(otrosC),
+    anticiposFinal: pesos(finalC),
+    diferencia: pesos(finalC - calculadoC),
+    cuadra: finalC === calculadoC,
+    vivos,
+    totalVivos: pesos(vivos.reduce((s, v) => s + centavos(v.pendiente), 0)),
+    // Dinero entregado por proveedor en el periodo (para compararlo con sus salidas en Flujo)
+    porProveedor: r.porProveedor.map((p) => ({ proveedor: p.proveedor, dineroEntregado: p.totales.dineroEntregado, anticipoFinal: p.anticipoFinal })),
+    resultado: r
+  };
+}
+
+// Comparación de Dinero entregado contra las salidas a proveedores del Flujo, que van SIN IVA: Flujo + IVA de esos pagos = Dinero entregado.
+// salidasFlujo e ivaPagos en pesos; los da quien llama con su propio Flujo (EVE_FLUJO en EVE Control, R.pagado en el Dashboard Ejecutivo).
+function compararConFlujo(dineroEntregado, salidasFlujo, ivaPagos) {
+  const flujoConIvaC = centavos(salidasFlujo) + centavos(ivaPagos);
+  const diferenciaC = centavos(dineroEntregado) - flujoConIvaC;
+  return { dineroEntregado, salidasFlujo, ivaPagos, flujoConIva: pesos(flujoConIvaC), diferencia: pesos(diferenciaC), cuadra: diferenciaC === 0 };
+}
+
+// IVA de los pagos de tickets del periodo (no revertidos; el anticipo no lleva IVA), por proveedor si se da `proveedor`.
+function ivaPagosPeriodo(pagos, desde, hasta, proveedor) {
+  const filtro = proveedor ? normalizarNombre(proveedor) : '';
+  return pesos((pagos || []).reduce((s, p) => {
+    if (!p || p.revertido || p.origen === 'anticipo') return s;
+    const f = normalizarFecha(p.fecha);
+    if (!enRango(f, normalizarFecha(desde), normalizarFecha(hasta))) return s;
+    if (filtro && normalizarNombre(p.proveedor) !== filtro) return s;
+    return s + centavos(p.iva);
+  }, 0));
+}
+
 window.EVE_ANTICIPOS = {
   FECHA_FORMATO_NUEVO,
+  PERIODOS,
+  PALABRAS_PROHIBIDAS_ESTADO,
   calcularAnticiposProveedor,
   desgloseRecibo,
   usaFormatoNuevo,
-  normalizarFecha
+  normalizarFecha,
+  rangoPeriodo,
+  estadoCuentaProveedor,
+  textoSaldoProveedor,
+  textoWhatsAppEstadoCuenta,
+  contienePalabraProhibida,
+  dondeEstaElDinero,
+  compararConFlujo,
+  ivaPagosPeriodo
 };
 
 })();
