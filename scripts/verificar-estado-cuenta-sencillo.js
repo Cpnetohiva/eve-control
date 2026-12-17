@@ -96,10 +96,13 @@ async function abrir(page, proveedor, periodo, desde, hasta) {
 
 const textoModal = (page) => page.$eval('#ecs-overlay', (el) => el.innerText);
 
-caso('botón en la tarjeta del proveedor de CxP, junto al estado de cuenta de siempre', async () => {
+// Desde r263 el botón va en la fila superior de la tarjeta (no junto a la barra de exportación, que no existe en la pestaña «Todos»).
+// La prueba de pantalla está en scripts/verificar-boton-estado-cuenta-sencillo.js.
+caso('botón en la fila superior de la tarjeta del proveedor de CxP (no dentro de la barra del estado de cuenta)', async () => {
   const cxp = fs.readFileSync(path.join(RAIZ, 'js', 'cxp.js'), 'utf8');
-  afirmar(/crearBarraExportarEstadoCuentaCxP\(grupo, opcionesExportar\)\);\r?\n.*\r?\n\s*if \(window\.EVE_ESTADO_CUENTA_SENCILLO\) tarjeta\.appendChild\(window\.EVE_ESTADO_CUENTA_SENCILLO\.crearBoton\(grupo\.proveedor\)\)/.test(cxp),
-    'cxp.js agrega el botón justo después de la barra del estado de cuenta');
+  afirmar(/acciones\.appendChild\(btnDetalle\);[\s\S]{0,600}acciones\.appendChild\(window\.EVE_ESTADO_CUENTA_SENCILLO\.crearBoton\(grupo\.proveedor\)\)/.test(cxp),
+    'cxp.js agrega el botón junto a Ver Detalle');
+  afirmar((cxp.match(/EVE_ESTADO_CUENTA_SENCILLO\.crearBoton/g) || []).length === 1, 'un solo lugar');
   const html = fs.readFileSync(path.join(RAIZ, 'index.html'), 'utf8');
   const sw = fs.readFileSync(path.join(RAIZ, 'service-worker.js'), 'utf8');
   afirmar(html.includes('js/estado-cuenta-proveedor.js') && sw.includes("'js/estado-cuenta-proveedor.js'"), 'en index.html y APP_SHELL');

@@ -2588,6 +2588,12 @@ function crearTarjetaProveedorCxP(grupo, opcionesExportar) {
   });
   acciones.appendChild(btnDetalle);
 
+  // Estado de cuenta sencillo (js/estado-cuenta-proveedor.js): siempre visible arriba, en todas las vistas (incluida «Todos», que no
+  // tiene barra de exportación) y con la tarjeta abierta o cerrada, para quien lee CxP. El estado de cuenta de siempre no cambia.
+  if (window.EVE_ESTADO_CUENTA_SENCILLO && (!window.puedeLeer || window.puedeLeer('cxp'))) {
+    acciones.appendChild(window.EVE_ESTADO_CUENTA_SENCILLO.crearBoton(grupo.proveedor));
+  }
+
   if (window.puedeEscribir('cxp')) {
   const btnPago = document.createElement('button');
   btnPago.className = 'btn-primary';
@@ -2629,8 +2635,6 @@ function crearTarjetaProveedorCxP(grupo, opcionesExportar) {
     }
     if (opcionesExportar) {
       tarjeta.appendChild(crearBarraExportarEstadoCuentaCxP(grupo, opcionesExportar));
-      // Estado de cuenta sencillo (js/estado-cuenta-proveedor.js): botón aparte, el estado de cuenta de arriba no cambia.
-      if (window.EVE_ESTADO_CUENTA_SENCILLO) tarjeta.appendChild(window.EVE_ESTADO_CUENTA_SENCILLO.crearBoton(grupo.proveedor));
     }
   }
 
