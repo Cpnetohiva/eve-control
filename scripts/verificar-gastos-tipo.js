@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const RAIZ = path.join(__dirname, '..');
-const ARCHIVOS = ['config.js', 'utils.js', 'gastos.js'];
+const ARCHIVOS = ['config.js', 'utils.js', 'vista-captura.js', 'gastos.js'];
 const leerFuente = (archivo) => fs.readFileSync(path.join(RAIZ, 'js', archivo), 'utf8');
 
 // DOM mínimo: registra los elementos por id (atributo en innerHTML o propiedad id) y guarda los manejadores.

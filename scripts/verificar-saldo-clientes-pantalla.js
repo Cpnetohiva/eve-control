@@ -12,7 +12,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js'];
 const MSG_CONSUMIDO = 'Este anticipo ya fue aplicado a otra cuenta. Revierte primero ese abono';
 
 const cuenta = (id, cliente, folio, total, fecha) => ({

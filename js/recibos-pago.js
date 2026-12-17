@@ -714,10 +714,7 @@ function renderRecibosPago(container) {
     </table>
   `;
   wrapper.insertBefore(crearBarraFiltrosRecibosPago(), wrapper.querySelector('table'));
-  const botonCaptura = document.createElement('button');
-  botonCaptura.id = 'btn-vista-captura-recibos-pago';
-  botonCaptura.textContent = 'Vista para captura';
-  botonCaptura.className = 'btn-secondary';
+  const botonCaptura = window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-recibos-pago' });
   botonCaptura.style.display = 'none';
   botonCaptura.addEventListener('click', abrirVistaCapturaRecibosPago);
   wrapper.insertBefore(botonCaptura, wrapper.querySelector('table'));

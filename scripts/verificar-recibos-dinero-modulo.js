@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const RAIZ = path.join(__dirname, '..');
-const ARCHIVOS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/auth.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js', 'js/recibosdinero.js'];
+const ARCHIVOS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/auth.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js', 'js/recibosdinero.js'];
 const leer = (relativa) => fs.readFileSync(path.join(RAIZ, relativa), 'utf8');
 
 const { crearDbSimulada } = require('./db-simulada');

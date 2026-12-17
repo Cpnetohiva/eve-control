@@ -1001,9 +1001,7 @@ function crearBarraAcciones() {
   opcionDesglose.appendChild(checkDesglose);
   opcionDesglose.appendChild(document.createTextNode('Incluir desglose de recibos en exportaciones'));
   div.appendChild(opcionDesglose);
-  const botonCaptura = crearBotonAccion('Vista para captura', abrirVistaCapturaFlujo);
-  botonCaptura.id = 'btn-vista-captura-flujo';
-  div.appendChild(botonCaptura);
+  div.appendChild(window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-flujo', alAbrir: abrirVistaCapturaFlujo }));
   return div;
 }
 

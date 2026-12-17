@@ -28,7 +28,7 @@ async function paginaCxP(browser) {
     window.firebase = { initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; } };
     window.EVE_MODULES = {};
   });
-  for (const s of ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cxp.js', 'js/recibos-pago.js']) {
+  for (const s of ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cxp.js', 'js/recibos-pago.js']) {
     await page.addScriptTag({ path: path.join(RAIZ, s) });
   }
   await page.evaluate(() => {

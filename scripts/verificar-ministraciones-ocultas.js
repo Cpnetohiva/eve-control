@@ -16,7 +16,7 @@ const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
 const FECHA = '2026-10-21'; // miércoles
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/reportes.js', 'js/voz.js', 'js/cxp.js', 'js/pagos.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/reportes.js', 'js/voz.js', 'js/cxp.js', 'js/pagos.js'];
 const PERMISOS = { pagos: 'escritura', cxp: 'escritura', permisosExtra: {} };
 
 const casos = [];

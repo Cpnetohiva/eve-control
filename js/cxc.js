@@ -1810,10 +1810,7 @@ function crearBarraExportarCxC() {
   btn.addEventListener('click', () => exportarCxCCSV());
   div.appendChild(btn);
 
-  const btnCaptura = document.createElement('button');
-  btnCaptura.id = 'btn-vista-captura-cxc';
-  btnCaptura.textContent = 'Vista para captura';
-  btnCaptura.className = 'btn-secondary';
+  const btnCaptura = window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-cxc' });
   btnCaptura.addEventListener('click', () => {
     if (vistaActiva === 'todos') {
       abrirVistaCapturaCxCTodosPersonalizado();

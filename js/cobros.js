@@ -600,9 +600,7 @@ function crearBotonesExportar() {
   opcion.appendChild(document.createTextNode('Incluir desglose de folios en la exportación'));
   div.appendChild(opcion);
 
-  const botonCaptura = crearBoton('Vista para captura', abrirVistaCapturaCobros);
-  botonCaptura.id = 'btn-vista-captura-cobros';
-  div.appendChild(botonCaptura);
+  div.appendChild(window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-cobros', alAbrir: abrirVistaCapturaCobros }));
   return div;
 }
 

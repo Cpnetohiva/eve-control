@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
 const FECHA = '2026-10-16';
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/reportes.js', 'js/voz.js', 'js/historial.js', 'js/cxp.js', 'js/pagos.js', 'js/flujo.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/reportes.js', 'js/voz.js', 'js/historial.js', 'js/cxp.js', 'js/pagos.js', 'js/flujo.js'];
 
 const CXP = () => ({
   id: 'cxp1', proveedor: 'PROVEEDOR DE PRUEBA', ticket: 'T1', material: 'MIXTO', kg: 100, precioEfectivo: 10, total: 1000, iva: 0,
@@ -290,7 +290,7 @@ caso('exportaciones TXT, CSV y PDF: el abono aparece identificado con "ABONO A S
 
 caso('Vista para captura: el abono aparece como "Abono a saldo inicial" junto al proveedor', async (browser) => {
   const page = await paginaNueva(browser, { pagos: [ABONO, NORMAL] });
-  await page.evaluate(() => { window.VistaCaptura = { abrir(config) { window.__captura = config; } }; });
+  await page.evaluate(() => { window.VistaCaptura = { ...window.VistaCaptura, abrir(config) { window.__captura = config; } }; });
   await page.click('#btn-vista-captura-pagos');
   const r = await page.evaluate(() => {
     const c = window.__captura;

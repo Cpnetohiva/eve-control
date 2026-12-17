@@ -729,10 +729,7 @@ function crearBotonesExportar() {
     boton.addEventListener('click', accion.fn);
     div.appendChild(boton);
   });
-  const botonCaptura = document.createElement('button');
-  botonCaptura.id = 'btn-vista-captura';
-  botonCaptura.textContent = 'Vista para captura';
-  botonCaptura.className = 'btn-secondary';
+  const botonCaptura = window.VistaCaptura.crearBoton({ id: 'btn-vista-captura' });
   botonCaptura.addEventListener('click', () => {
     if (busquedaFechaActiva) {
       abrirVistaCaptura({ etiquetaPeriodo: `Día ${window.formatearFecha(busquedaFechaActiva)}` });

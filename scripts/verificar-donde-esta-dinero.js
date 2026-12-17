@@ -17,7 +17,7 @@ const { chromium } = require('playwright');
 const { escenario } = require('./verificar-anticipos-fase2');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/flujo.js', 'js/donde-esta-dinero.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/flujo.js', 'js/donde-esta-dinero.js'];
 const HOY = '2026-12-17';
 
 const casos = [];

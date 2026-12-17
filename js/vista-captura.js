@@ -392,5 +392,84 @@
     document.addEventListener('keydown', handlerEscapeCaptura);
   }
 
-  window.VistaCaptura = { abrir, cerrar };
+  // ===== Piezas comunes para los módulos =====
+  // Un solo botón «Vista para captura» con el mismo aspecto en todos los módulos (texto, clase y marca data-vista-captura).
+  // Siempre visible: cada módulo decide qué mostrar en la vista según su pestaña o sus filtros (incluido el mensaje de vacío).
+  function crearBoton(opciones) {
+    const op = typeof opciones === 'function' ? { alAbrir: opciones } : (opciones || {});
+    const boton = document.createElement('button');
+    boton.type = 'button';
+    if (op.id) boton.id = op.id;
+    boton.textContent = 'Vista para captura';
+    boton.className = 'btn-secondary';
+    boton.dataset.vistaCaptura = '1';
+    if (op.alAbrir) boton.addEventListener('click', op.alAbrir);
+    return boton;
+  }
+
+  const NOMBRES_PERIODO = { hoy: 'Hoy', semana: 'Esta Semana', mes: 'Este Mes', ultimos30: 'Últimos 30 días', todos: 'Todos', todas: 'Todas', rango: 'Rango', personalizado: 'Personalizado' };
+  const fechaCorta = (iso) => (iso ? window.formatearFecha(iso) : '');
+
+  // Rango de una pestaña de periodo: Hoy, Esta Semana (lunes a domingo), Este Mes (del 1 a hoy) y Últimos 30 días; en Todos, Rango o
+  // Personalizado, el de los filtros (puede venir solo Desde o solo Hasta).
+  function rangoPeriodo(tabId, filtros) {
+    const f = filtros || {};
+    const hoy = window.obtenerFechaMexico();
+    if (tabId === 'hoy') return { desde: hoy, hasta: hoy };
+    if (tabId === 'semana') { const r = window.obtenerRangoSemana(hoy); return { desde: r.inicio, hasta: r.fin }; }
+    if (tabId === 'mes') return { desde: window.obtenerInicioMes(), hasta: hoy };
+    if (tabId === 'ultimos30') return { desde: window.obtenerInicioUltimos30Dias(), hasta: hoy };
+    return { desde: f.desde || '', hasta: f.hasta || '' };
+  }
+
+  // Texto de periodo para el encabezado: 'Hoy · 17/12/2026', 'Esta Semana · 14/12/2026 al 20/12/2026', 'Este Mes · …';
+  // en Todos/Rango/Personalizado: 'Del a al b', 'Día a', 'Desde a', 'Hasta b' o el nombre de la pestaña si no hay fechas.
+  function etiquetaPeriodo(tabId, filtros) {
+    const { desde, hasta } = rangoPeriodo(tabId, filtros);
+    const nombre = NOMBRES_PERIODO[tabId] || 'Todos';
+    if (['hoy', 'semana', 'mes', 'ultimos30'].includes(tabId)) {
+      return `${nombre} · ${desde === hasta ? fechaCorta(desde) : `${fechaCorta(desde)} al ${fechaCorta(hasta)}`}`;
+    }
+    if (desde && hasta) return desde === hasta ? `Día ${fechaCorta(desde)}` : `Del ${fechaCorta(desde)} al ${fechaCorta(hasta)}`;
+    if (desde) return `Desde ${fechaCorta(desde)}`;
+    if (hasta) return `Hasta ${fechaCorta(hasta)}`;
+    return nombre;
+  }
+
+  // Vista para captura a partir de la tabla que está en pantalla, para listados que no arman su propia configuración:
+  // - quita las columnas de acciones (encabezado vacío o «Acciones», o celdas que solo traen botones/casillas);
+  // - en las demás celdas quita botones, casillas y selects, y deja el texto;
+  // - solo toma las filas visibles (los detalles desplegables abiertos sí salen; los cerrados no).
+  // config: lo mismo que abrir() (titulo, periodo, kpis, resúmenes, vacioMensaje); columnas y filas salen de la tabla.
+  function abrirDesdeTabla(tabla, config) {
+    const cfg = config || {};
+    const encabezados = tabla ? [...tabla.querySelectorAll('thead th')] : [];
+    const filasDom = tabla ? [...tabla.querySelectorAll('tbody tr')].filter((tr) => tr.style.display !== 'none' && tr.cells.length > 0) : [];
+    const textoCelda = (celda) => {
+      if (!celda) return '';
+      const copia = celda.cloneNode(true);
+      copia.querySelectorAll('button, input, select, textarea, .captura-omitir').forEach((n) => n.remove());
+      return copia.textContent.replace(/\s+/g, ' ').trim();
+    };
+    const soloControles = (i) => filasDom.every((tr) => {
+      const celda = tr.cells[i];
+      return !celda || textoCelda(celda) === '';
+    });
+    const columnas = [];
+    encabezados.forEach((th, i) => {
+      const titulo = textoCelda(th);
+      if (!titulo || /^acci[oó]n(es)?$/i.test(titulo) || soloControles(i)) return;
+      columnas.push({ clave: `c${i}`, etiqueta: titulo, truncar: false, alineacion: /^(monto|importe|total|saldo|pagado|dinero|entrada|salida|kg|subtotal)/i.test(titulo) ? 'right' : 'left' });
+    });
+    const filas = filasDom
+      .filter((tr) => !(tr.cells.length === 1 && tr.cells[0].colSpan > 1))
+      .map((tr) => {
+        const fila = {};
+        columnas.forEach((c) => { fila[c.clave] = textoCelda(tr.cells[Number(c.clave.slice(1))]); });
+        return fila;
+      });
+    abrir({ ...cfg, columnas, filas: filas.length > 0 ? filas : undefined });
+  }
+
+  window.VistaCaptura = { abrir, cerrar, crearBoton, etiquetaPeriodo, rangoPeriodo, abrirDesdeTabla };
 })();

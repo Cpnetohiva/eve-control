@@ -129,7 +129,7 @@ async function montar(browser, tabId, pagosCargados) {
   for (const s of ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/vista-captura.js', 'js/reportes.js', 'js/cxp.js', 'js/pagos.js']) await page.addScriptTag({ path: path.join(RAIZ, s) });
   await page.evaluate(({ pagos }) => {
     window.obtenerFechaMexico = () => '2026-11-04';
-    window.VistaCaptura = { abrir: (config) => { window.__captura = config; } };
+    window.VistaCaptura = { ...window.VistaCaptura, abrir: (config) => { window.__captura = config; } };
     window.puedeEscribir = () => false;
     window.puedeLeer = () => true;
     window.showError = () => {};

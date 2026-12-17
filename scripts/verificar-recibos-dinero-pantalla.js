@@ -10,7 +10,7 @@ const { chromium } = require('playwright');
 const { crearDbSimulada } = require('./db-simulada');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js', 'js/recibosdinero.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js', 'js/recibosdinero.js'];
 
 const casos = [];
 const caso = (nombre, fn) => casos.push({ nombre, fn });

@@ -14,7 +14,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cxp.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cxp.js'];
 
 const abono = (id, monto, fecha, grupo, referencia) => ({ abonoId: id, monto, fecha, referencia: referencia || '', registradoPor: 'u', ...(grupo ? { grupoPagoId: grupo } : {}) });
 const cuenta = (id, ticket, estado, abonos) => ({

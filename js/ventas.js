@@ -1499,10 +1499,7 @@ function crearBotonesExportar() {
     boton.addEventListener('click', accion.fn);
     div.appendChild(boton);
   });
-  const botonCaptura = document.createElement('button');
-  botonCaptura.id = 'btn-vista-captura-ventas';
-  botonCaptura.textContent = 'Vista para captura';
-  botonCaptura.className = 'btn-secondary';
+  const botonCaptura = window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-ventas' });
   botonCaptura.addEventListener('click', abrirVistaCapturaVentas);
   div.appendChild(botonCaptura);
   return div;

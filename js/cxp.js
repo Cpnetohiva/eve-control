@@ -4749,10 +4749,7 @@ function crearBarraExportarCxP() {
   btnExportarDetalle.addEventListener('click', () => exportarCxPDetalleCSV());
   div.appendChild(btnExportarDetalle);
 
-  const btnCaptura = document.createElement('button');
-  btnCaptura.id = 'btn-vista-captura-cxp';
-  btnCaptura.textContent = 'Vista para captura';
-  btnCaptura.className = 'btn-secondary';
+  const btnCaptura = window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-cxp' });
   btnCaptura.addEventListener('click', abrirVistaCapturaCxP);
   div.appendChild(btnCaptura);
 

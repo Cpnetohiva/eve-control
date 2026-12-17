@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const RAIZ = path.join(__dirname, '..');
-const ARCHIVOS = ['config.js', 'utils.js', 'permisos.js', 'flujo.js'];
+const ARCHIVOS = ['config.js', 'utils.js', 'permisos.js', 'vista-captura.js', 'cobros-agrupados.js', 'flujo.js'];
 const leer = (ruta) => fs.readFileSync(path.join(RAIZ, ruta), 'utf8');
 
 function crearContexto() {

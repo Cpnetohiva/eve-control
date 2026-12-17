@@ -17,7 +17,7 @@ const FECHA = '2026-10-16';
 const ENFRIAMIENTO_PRUEBA_MS = 400;
 
 // Dependencias comunes de los módulos (utilidades, permisos, ordenamiento de tablas, reportes, voz y CxP, que aporta EVE_CXP a Pagos y CxC).
-const BASE = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/reportes.js', 'js/voz.js', 'js/cxp.js'];
+const BASE = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/ordenar-tabla.js', 'js/reportes.js', 'js/voz.js', 'js/cxp.js'];
 
 // permisosExtra.ventas_precios: sin él Ventas oculta el campo de precio de las líneas.
 const PERMISOS = { destaraje: 'escritura', pagos: 'escritura', ventas: 'escritura', cxc: 'escritura', gastos: 'escritura', cxp: 'escritura', permisosExtra: { ventas_precios: true } };

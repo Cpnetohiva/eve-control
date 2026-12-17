@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const RAIZ = path.join(__dirname, '..');
-const ARCHIVOS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/auth.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js'];
+const ARCHIVOS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/auth.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js'];
 const leer = (relativa) => fs.readFileSync(path.join(RAIZ, relativa), 'utf8');
 
 // Firestore mínimo: documentos por ruta con versión, get/set y runTransaction con control optimista de concurrencia.

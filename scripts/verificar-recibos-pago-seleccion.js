@@ -15,7 +15,7 @@ const RAIZ = path.join(__dirname, '..');
 const CACHE_LIBS = path.join(os.tmpdir(), 'eve-pdf-libs');
 const LIBS_PDF = ['jspdf.umd.min.js', 'jspdf.plugin.autotable.min.js'].map((n) => path.join(CACHE_LIBS, n));
 const hayLibsPdf = LIBS_PDF.every((p) => fs.existsSync(p) && fs.statSync(p).size > 1000);
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/recibos-pago.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/recibos-pago.js'];
 
 const RECIBOS = [
   { id: 'a', proveedor: 'ALFA', totalPago: 1000, fecha: '2026-10-01', formaPago: 'efectivo' },

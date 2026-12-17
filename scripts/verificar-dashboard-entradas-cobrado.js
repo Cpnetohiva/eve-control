@@ -68,7 +68,7 @@ function crearContexto(extras) {
   };
   sandbox.window.EVE_MODULES = {};
   vm.createContext(sandbox);
-  for (const a of ['js/config.js', 'js/utils.js', 'js/reportes.js', 'js/cxc.js', 'js/dashboard.js']) {
+  for (const a of ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/reportes.js', 'js/cxc.js', 'js/dashboard.js']) {
     vm.runInContext(leer(a), sandbox, { filename: a });
   }
   sandbox.window.obtenerFechaMexico = () => HOY_PRUEBA;
@@ -200,7 +200,7 @@ async function montar(browser, permisos, extras) {
     window.firebase = { initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; }, auth() { return { onAuthStateChanged() {} }; } };
     window.EVE_MODULES = {};
   });
-  for (const s of ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/reportes.js', 'js/cxc.js', 'js/dashboard.js']) await page.addScriptTag({ path: path.join(RAIZ, s) });
+  for (const s of ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/reportes.js', 'js/cxc.js', 'js/dashboard.js']) await page.addScriptTag({ path: path.join(RAIZ, s) });
   const x = extras || {};
   await page.evaluate(({ cuentasPagar, ventas, cuentasCobrar, perm, hoy }) => {
     window.obtenerFechaMexico = () => hoy;

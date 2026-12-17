@@ -8,7 +8,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/cotizaciones.js', 'js/cotizaciones-pdf.js'];
 
 // Firestore mínimo en la página: documentos por ruta, get/set (merge) y runTransaction.
 const FIREBASE_SIMULADO = () => {

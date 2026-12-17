@@ -13,7 +13,7 @@ const path = require('path');
 const vm = require('vm');
 
 const RAIZ = path.join(__dirname, '..');
-const ARCHIVOS = ['js/config.js', 'js/utils.js', 'js/permisos.js', 'js/auth.js'];
+const ARCHIVOS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/permisos.js', 'js/auth.js'];
 const leer = (relativa) => fs.readFileSync(path.join(RAIZ, relativa), 'utf8');
 const ARCHIVOS_REGLAS = ['firestore.rules', 'rules-test/firestore.rules'];
 

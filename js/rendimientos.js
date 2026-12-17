@@ -1017,9 +1017,7 @@ function crearBarraAcciones() {
   btnExportarCSV.className = 'btn-secondary';
   btnExportarCSV.addEventListener('click', () => exportarComposicionesCSV());
   div.appendChild(btnExportarCSV);
-  const btnCaptura = document.createElement('button');
-  btnCaptura.textContent = 'Vista para captura';
-  btnCaptura.className = 'btn-secondary';
+  const btnCaptura = window.VistaCaptura.crearBoton();
   btnCaptura.addEventListener('click', () => abrirVistaCapturaRendimientos());
   div.appendChild(btnCaptura);
   return div;

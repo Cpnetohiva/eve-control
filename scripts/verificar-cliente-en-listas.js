@@ -12,7 +12,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const RAIZ = path.join(__dirname, '..');
-const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js', 'js/cobros-agrupados.js', 'js/cobros.js'];
+const SCRIPTS = ['js/config.js', 'js/utils.js', 'js/vista-captura.js', 'js/ordenar-tabla.js', 'js/cxp.js', 'js/saldo-clientes.js', 'js/cxc.js', 'js/cobros-agrupados.js', 'js/cobros.js'];
 const HOY = '2026-11-02';
 const VIEJA = '2026-01-10';
 
@@ -176,7 +176,7 @@ caso('Exportar CSV de Todos: trae la columna Cliente y exporta lo que se ve (fil
 
 caso('Vista para captura de Todos usa el mismo filtro (con cliente)', async (browser) => {
   const page = await nuevaPagina(browser, 'cxc');
-  await page.evaluate(() => { window.VistaCaptura = { abrir: (cfg) => { window.captura = cfg; } }; });
+  await page.evaluate(() => { window.VistaCaptura = { ...window.VistaCaptura, abrir: (cfg) => { window.captura = cfg; } }; });
   await irATodos(page, 'Personalizado');
   await page.fill('#cxc-filtro-desde', '2026-01-01');
   await page.dispatchEvent('#cxc-filtro-desde', 'change');

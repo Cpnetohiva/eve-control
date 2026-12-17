@@ -576,10 +576,7 @@ function abrirVistaCapturaGastos() {
 function crearBarraCapturaGastos() {
   const div = document.createElement('div');
   div.className = 'destaraje-exportar';
-  const boton = document.createElement('button');
-  boton.id = 'btn-vista-captura-gastos';
-  boton.textContent = 'Vista para captura';
-  boton.className = 'btn-secondary';
+  const boton = window.VistaCaptura.crearBoton({ id: 'btn-vista-captura-gastos' });
   boton.addEventListener('click', abrirVistaCapturaGastos);
   div.appendChild(boton);
   return div;
