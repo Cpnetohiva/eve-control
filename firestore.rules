@@ -258,8 +258,12 @@ service cloud.firestore {
     }
 
     match /recibos_pago/{docId} {
-      allow read: if puedeLeer('cxp') || puedeLeer('pagos');
-      allow create: if puedeEscribir('pagos');
+      // Lectura: CxP y Pagos, más Flujo (reporte ¿Dónde está el dinero?). El Dashboard Ejecutivo no tiene criterio propio en las
+      // reglas: entra por correo de Admin o por el interruptor de socios (colección config) y lee cada colección con los permisos del usuario; para
+      // ver Dónde está el dinero necesita leer pagos y proveedores (pagos/cxp), que ya incluyen la lectura de recibos_pago.
+      allow read: if puedeLeer('cxp') || puedeLeer('pagos') || puedeLeer('flujo');
+      // Creación: Pagos y CxP (recibo del pago general o a un ticket desde CxP). Nunca se edita ni se borra.
+      allow create: if puedeEscribir('pagos') || puedeEscribir('cxp');
       allow update: if false;
       allow delete: if false;
     }
