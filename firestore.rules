@@ -33,6 +33,16 @@ service cloud.firestore {
     // Maquinas de estados de cotizaciones y ordenes de compra (espejo de TRANSICIONES en js/cotizaciones.js y
     // js/ordenescompra.js). Quedarse en el mismo estado solo se permite en Borrador / Emitida (edicion del documento).
     // Reemplazada solo se alcanza al crear una revision, y vuelve a Enviada o Rechazada al eliminarla.
+    // Reversión de un pago a proveedor (js/revertir-operacion.js y revertirPagosSiExiste de js/cxp.js): con escritura en CxP solo se
+    // pueden poner las marcas de reversión, solo en un documento que no estaba revertido, y revertido tiene que quedar en true (no se
+    // puede desmarcar ni cambiar montos, tickets ni ningún otro campo).
+    function esMarcaDeReversion() {
+      return puedeEscribir('cxp')
+        && resource.data.get('revertido', false) != true
+        && request.resource.data.get('revertido', false) == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revertido', 'revertidoMotivo', 'revertidoPor', 'fechaReversion']);
+    }
+
     function transicionCotizacionValida(de, a) {
       return (de == 'Borrador' && a in ['Borrador', 'Enviada', 'Cancelada'])
         || (de == 'Enviada' && a in ['Aceptada', 'Rechazada', 'Cancelada', 'Reemplazada'])
@@ -68,6 +78,8 @@ service cloud.firestore {
     match /pagos/{docId} {
       allow read: if puedeLeer('pagos');
       allow write: if puedeEscribir('pagos');
+      // Revertir una operación desde CxP marca sus pagos como revertidos aunque el usuario no escriba en Pagos.
+      allow update: if esMarcaDeReversion();
     }
 
     match /ministraciones/{docId} {
@@ -262,9 +274,10 @@ service cloud.firestore {
       // reglas: entra por correo de Admin o por el interruptor de socios (colección config) y lee cada colección con los permisos del usuario; para
       // ver Dónde está el dinero necesita leer pagos y proveedores (pagos/cxp), que ya incluyen la lectura de recibos_pago.
       allow read: if puedeLeer('cxp') || puedeLeer('pagos') || puedeLeer('flujo');
-      // Creación: Pagos y CxP (recibo del pago general o a un ticket desde CxP). Nunca se edita ni se borra.
+      // Creación: Pagos y CxP (recibo del pago general o a un ticket desde CxP). Nunca se borra; la única edición permitida es
+      // marcarlo revertido al revertir su operación completa (esMarcaDeReversion: escritura en CxP y solo los campos de la reversión).
       allow create: if puedeEscribir('pagos') || puedeEscribir('cxp');
-      allow update: if false;
+      allow update: if esMarcaDeReversion();
       allow delete: if false;
     }
   }

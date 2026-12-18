@@ -6,8 +6,10 @@
 //   - solo flujo: puede leer y NO puede crear;
 //   - cxp escritura: puede crear;
 //   - sin permisos: no puede leer ni crear;
-//   - nadie actualiza ni borra.
-// Además comprueba que el resto de firestore.rules es idéntico al de antes del cambio (commit 0d03082) y que no se tocó
+//   - nadie borra; update solo con esMarcaDeReversion() (2026-12-18: marcar revertido desde CxP; sus casos contra el emulador están en
+//     scripts/verificar-reglas-reversion.js).
+// Además comprueba que el resto de firestore.rules es idéntico al de antes del cambio (commit 0d03082), salvo la función
+// esMarcaDeReversion y el allow update de pagos que la usa, y que no se tocó
 // rules-test/firestore.rules.
 //
 // Uso: node scripts/verificar-reglas-recibos-pago.js   (código de salida 1 si algún caso falla)
@@ -57,6 +59,8 @@ function evaluar(op, usuario) {
   const puedeLeer = (m) => auth && (esAdminEscritura() || ['lectura', 'escritura'].includes(permiso(m)));
   const puedeEscribir = (m) => auth && (esAdminEscritura() || permiso(m) === 'escritura');
   const js = expresion(op);
+  // La marca de reversión depende del documento (diff de campos); aquí solo se evalúa su primer requisito, la escritura en CxP.
+  if (js === 'esMarcaDeReversion()') return puedeEscribir('cxp');
   afirmar(/^[\w\s'()|&!]+$/.test(js), `expresión inesperada: ${js}`);
   // Expresión tomada de firestore.rules y validada arriba (solo llamadas a estas funciones, ||, && y !).
   return Function('puedeLeer', 'puedeEscribir', 'esAdminEscritura', `return (${js});`)(puedeLeer, puedeEscribir, esAdminEscritura);
@@ -76,14 +80,14 @@ const USUARIOS = {
 };
 
 const ESPERADO = {
-  //                               read   create update delete
+  //                               read   create update delete   (update = puede intentar marcar revertido)
   'solo flujo (lectura)':         [true,  false, false, false],
   'solo flujo (escritura)':       [true,  false, false, false],
-  'cxp escritura':                [true,  true,  false, false],
+  'cxp escritura':                [true,  true,  true,  false],
   'cxp lectura':                  [true,  false, false, false],
   'pagos escritura':              [true,  true,  false, false],
   'pagos lectura':                [true,  false, false, false],
-  'admin escritura':              [true,  true,  false, false],
+  'admin escritura':              [true,  true,  true,  false],
   'sin permisos (autenticado)':   [false, false, false, false],
   'dashboard interno solamente':  [false, false, false, false],
   'sin sesión':                   [false, false, false, false]
@@ -99,8 +103,14 @@ Object.keys(USUARIOS).forEach((nombre) => {
 caso('solo cambió el bloque de recibos_pago; las demás colecciones quedan igual', () => {
   const antes = execSync(`git show ${BASE}:firestore.rules`, { cwd: RAIZ, encoding: 'utf8' }).replace(/\r\n/g, '\n');
   const recibosAntes = bloque(antes, 'match /recibos_pago/{docId}');
-  afirmar(antes.replace(recibosAntes, '@@') === reglas.replace(recibos, '@@'), 'hay cambios fuera de recibos_pago');
-  afirmar(!/allow (write|update|delete): if (?!false)/.test(recibos), 'recibos_pago no gana write/update/delete');
+  const sinReversion = (texto) => texto
+    .replace(/    \/\/ Reversión de un pago a proveedor[\s\S]*?\n    function esMarcaDeReversion\(\) \{[\s\S]*?\n    \}\n\n/, '')
+    .replace(/      \/\/ Revertir una operación desde CxP[^\n]*\n      allow update: if esMarcaDeReversion\(\);\n/, '');
+  afirmar(antes.replace(recibosAntes, '@@') === sinReversion(reglas.replace(recibos, '@@')), 'hay cambios fuera de recibos_pago y de la marca de reversión');
+  afirmar(!/allow (write|delete): if (?!false)/.test(recibos), 'recibos_pago no gana write/delete');
+  afirmar(expresion('update') === 'esMarcaDeReversion()', 'el único update de recibos_pago es la marca de reversión');
+  afirmar(/affectedKeys\(\)\.hasOnly\(\['revertido', 'revertidoMotivo', 'revertidoPor', 'fechaReversion'\]\)/.test(reglas), 'hasOnly con los 4 campos');
+  afirmar(/request\.resource\.data\.get\('revertido', false\) == true/.test(reglas) && /resource\.data\.get\('revertido', false\) != true/.test(reglas), 'no se desmarca ni se reedita');
 });
 
 caso('rules-test/firestore.rules no se tocó', () => {
