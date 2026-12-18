@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eve-control-v3-r273';
+const CACHE_NAME = 'eve-control-v3-r274';
 
 const APP_SHELL = [
   './',
@@ -33,6 +33,7 @@ const APP_SHELL = [
   'js/cobros-agrupados.js',
   'js/cobros.js',
   'js/saldo-clientes.js',
+  'js/revertir-operacion.js',
   'js/recibos-pago.js',
   'js/gastos.js',
   'js/flujo.js',

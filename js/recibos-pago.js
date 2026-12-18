@@ -19,12 +19,12 @@ function tipoFilaRecibosPago(fila) {
   return desdeCxP ? `${base} (pago general CxP)` : base;
 }
 
-const ESTILO_FILA_GRIS = 'color:#8a8f98;background:#f4f5f7';
-
-function crearCeldaRecibosPago(texto, derecha) {
+// alineacion: true/'right' a la derecha, 'left' a la izquierda (columnas de dinero: título y cifra empiezan en el mismo borde).
+function crearCeldaRecibosPago(texto, alineacion) {
   const celda = document.createElement('td');
   celda.textContent = texto;
-  if (derecha) celda.style.textAlign = 'right';
+  if (alineacion === 'left') celda.style.textAlign = 'left';
+  else if (alineacion) celda.style.textAlign = 'right';
   return celda;
 }
 
@@ -50,11 +50,10 @@ function construirFilaRecibo(fila) {
   tr.appendChild(celdaCheck);
   tr.appendChild(crearCeldaRecibosPago(window.formatearFecha(fila.fecha)));
   tr.appendChild(crearCeldaRecibosPago(fila.proveedor));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.dineroEntregado), true));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.pagoTickets), true));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.quedoAnticipo), true));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.dineroEntregado), 'left'));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.pagoTickets), 'left'));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(fila.quedoAnticipo), 'left'));
   tr.appendChild(crearCeldaRecibosPago(tipoFilaRecibosPago(fila)));
-  if (fila.revertido) tr.style.cssText = `${ESTILO_FILA_GRIS};text-decoration:line-through`;
 
   const celdaAccion = document.createElement('td');
   if (fila.recibo) {
@@ -66,30 +65,25 @@ function construirFilaRecibo(fila) {
     });
     celdaAccion.appendChild(boton);
   }
+  // Revertir toda la operación del recibo (js/revertir-operacion.js); solo con escritura en CxP y si el renglón tiene grupoPagoId.
+  if (window.EVE_REVERTIR_OPERACION && fila.grupoPagoId) {
+    const btnRevertir = window.EVE_REVERTIR_OPERACION.crearBoton([fila.grupoPagoId], {
+      recibos: fila.recibo ? [{ id: fila.id, ...fila.recibo }] : [],
+      alTerminar: () => { if (rpgTbodyActual && rpgVacioActual) renderizarTablaRecibosPago(rpgTbodyActual, rpgVacioActual).catch((e) => window.showError(e.message)); }
+    });
+    if (btnRevertir) {
+      btnRevertir.style.marginLeft = '0.4rem';
+      celdaAccion.appendChild(btnRevertir);
+    }
+  }
   tr.appendChild(celdaAccion);
   return tr;
 }
 
-// Aplicación de anticipo a un ticket: en gris, sin dinero nuevo (no suma a Dinero entregado).
-function construirFilaUsoAnticipo(uso) {
-  const tr = document.createElement('tr');
-  tr.className = 'rpg-fila-uso';
-  tr.style.cssText = ESTILO_FILA_GRIS;
-  tr.appendChild(crearCeldaRecibosPago(''));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearFecha(uso.fecha)));
-  tr.appendChild(crearCeldaRecibosPago(uso.proveedor));
-  tr.appendChild(crearCeldaRecibosPago('—', true));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(uso.monto), true));
-  tr.appendChild(crearCeldaRecibosPago('—', true));
-  tr.appendChild(crearCeldaRecibosPago(`Uso de anticipo (sin dinero nuevo)${uso.ticket ? ` · ticket ${uso.ticket}` : ''}`));
-  tr.appendChild(crearCeldaRecibosPago(''));
-  return tr;
-}
-
 let recibosPagoTodos = [];
-// Filas del motor (recibos guardados y pagos generales) del periodo y proveedor elegidos; usosAnticipoActuales, las aplicaciones.
+// Filas VIGENTES del motor (recibos guardados y pagos generales) del periodo y proveedor elegidos. Los revertidos no se listan, no se
+// seleccionan, no suman y no se exportan; los usos de anticipo (sin dinero nuevo) tampoco: ese dinero ya se contó en su anticipo.
 let recibosPagoActuales = [];
-let usosAnticipoActuales = [];
 let resultadoMotorRecibosPago = null;
 const PERIODO_DEFECTO_RECIBOS_PAGO = 'semana';
 const filtrosInicialesRecibosPago = () => ({ periodo: PERIODO_DEFECTO_RECIBOS_PAGO, desde: '', hasta: '', proveedor: '' });
@@ -413,8 +407,7 @@ function calcularFilasRecibosPago(recibos, filtros) {
   return {
     rango,
     resultado,
-    recibos: resultado.recibos.slice().sort(recientePrimero),
-    usos: resultado.aplicaciones.slice().sort(recientePrimero)
+    recibos: resultado.recibos.filter((fila) => !fila.revertido).sort(recientePrimero)
   };
 }
 
@@ -446,12 +439,11 @@ function renderizarListaFiltradaRecibosPago() {
   const calculo = calcularFilasRecibosPago(recibosPagoTodos, filtrosRecibosPago);
   resultadoMotorRecibosPago = calculo;
   recibosPagoActuales = calculo.recibos;
-  usosAnticipoActuales = calculo.usos;
   rpgSeleccion.clear();
   actualizarContadorRecibosPago(recibosPagoActuales.length);
   actualizarVisibilidadBotonCapturaRecibosPago();
   if (rpgTbodyActual && rpgVacioActual) {
-    llenarTablaRecibosPago(rpgTbodyActual, rpgVacioActual, recibosPagoActuales, usosAnticipoActuales);
+    llenarTablaRecibosPago(rpgTbodyActual, rpgVacioActual, recibosPagoActuales);
   }
   actualizarSeleccionRecibosPago();
 }
@@ -561,24 +553,20 @@ function crearBarraFiltrosRecibosPago() {
   return div;
 }
 
-// Recibos y usos de anticipo intercalados por fecha (más reciente primero); a igual fecha, primero los recibos.
-function llenarTablaRecibosPago(tbody, vacio, recibos, usos) {
+// Recibos vigentes, más reciente primero (ya vienen ordenados de calcularFilasRecibosPago).
+function llenarTablaRecibosPago(tbody, vacio, recibos) {
   tbody.innerHTML = '';
-  const lista = [
-    ...recibos.map((fila) => ({ tipo: 'recibo', fecha: fila.fecha, fila })),
-    ...(usos || []).map((fila) => ({ tipo: 'uso', fecha: fila.fecha, fila }))
-  ].sort((a, b) => (a.fecha === b.fecha ? (a.tipo === b.tipo ? 0 : (a.tipo === 'recibo' ? -1 : 1)) : (a.fecha < b.fecha ? 1 : -1)));
   llenarTotalesRecibosPago();
-  if (lista.length === 0) {
+  if (recibos.length === 0) {
     vacio.style.display = '';
     return;
   }
   vacio.style.display = 'none';
-  lista.forEach((item) => tbody.appendChild(item.tipo === 'recibo' ? construirFilaRecibo(item.fila) : construirFilaUsoAnticipo(item.fila)));
+  recibos.forEach((fila) => tbody.appendChild(construirFilaRecibo(fila)));
 }
 
-// Fila de totales del periodo (en el pie de la tabla): Dinero entregado = Pago tickets + Quedó de anticipo; el uso de anticipo va
-// aparte porque no es dinero nuevo. Los recibos revertidos no suman (los totales salen del motor).
+// Fila de totales del periodo (en el pie de la tabla): Dinero entregado = Pago tickets + Quedó de anticipo. El uso de anticipo no se
+// muestra (no es dinero nuevo). Los recibos revertidos no suman (los totales salen del motor).
 function llenarTotalesRecibosPago() {
   const pie = document.getElementById('rpg-totales');
   if (!pie || !resultadoMotorRecibosPago) return;
@@ -590,10 +578,10 @@ function llenarTotalesRecibosPago() {
   tr.appendChild(crearCeldaRecibosPago(''));
   tr.appendChild(crearCeldaRecibosPago('Totales del periodo'));
   tr.appendChild(crearCeldaRecibosPago(''));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.dineroEntregado), true));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.pagoTickets), true));
-  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.quedoAnticipo), true));
-  tr.appendChild(crearCeldaRecibosPago(`Uso de anticipo (sin dinero nuevo): ${window.formatearMoneda(totales.usoAnticipo)}`));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.dineroEntregado), 'left'));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.pagoTickets), 'left'));
+  tr.appendChild(crearCeldaRecibosPago(window.formatearMoneda(totales.quedoAnticipo), 'left'));
+  tr.appendChild(crearCeldaRecibosPago(''));
   tr.appendChild(crearCeldaRecibosPago(''));
   pie.appendChild(tr);
 }
@@ -639,9 +627,9 @@ function construirPeriodoCapturaRecibosPago(filtros) {
 const COLUMNAS_CAPTURA_RECIBOS_PAGO = [
   { clave: 'fecha', etiqueta: 'Fecha', ancho: '10%', truncar: true, formato: (valor) => window.formatearFecha(valor) },
   { clave: 'proveedor', etiqueta: 'Proveedor', ancho: '24%', truncar: false },
-  { clave: 'dineroEntregado', etiqueta: 'Dinero entregado', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
-  { clave: 'pagoTickets', etiqueta: 'Pago tickets', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
-  { clave: 'quedoAnticipo', etiqueta: 'Quedó de anticipo', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
+  { clave: 'dineroEntregado', etiqueta: 'Dinero entregado', ancho: '14%', alineacion: 'left', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
+  { clave: 'pagoTickets', etiqueta: 'Pago tickets', ancho: '14%', alineacion: 'left', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
+  { clave: 'quedoAnticipo', etiqueta: 'Quedó de anticipo', ancho: '14%', alineacion: 'left', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
   { clave: 'tipo', etiqueta: 'Tipo', ancho: '14%', truncar: false, formato: (valor, fila) => tipoFilaRecibosPago(fila) }
 ];
 
@@ -667,7 +655,7 @@ function construirResumenFormaPagoCapturaRecibosPago(recibos) {
 }
 
 function abrirVistaCapturaRecibosPago() {
-  const recibos = recibosPagoActuales.filter((fila) => !fila.revertido);
+  const recibos = recibosPagoActuales;
   const hayRecibos = recibos.length > 0;
   const totalGeneral = resultadoMotorRecibosPago ? resultadoMotorRecibosPago.resultado.totales.dineroEntregado : 0;
   const sinTabla = recibos.length > 60;
@@ -708,7 +696,7 @@ function renderRecibosPago(container) {
     <p id="rpg-vacio" style="display:none">Sin recibos de pago en este periodo</p>
     <table class="tabla-destaraje">
       <thead>
-        <tr><th><input type="checkbox" id="rpg-check-todos" aria-label="Seleccionar todos los recibos visibles"></th><th data-tipo="fecha">Fecha</th><th data-tipo="texto">Proveedor</th><th data-tipo="moneda">Dinero entregado</th><th data-tipo="moneda">Pago tickets</th><th data-tipo="moneda">Quedó de anticipo</th><th data-tipo="texto">Tipo</th><th></th></tr>
+        <tr><th><input type="checkbox" id="rpg-check-todos" aria-label="Seleccionar todos los recibos visibles"></th><th data-tipo="fecha">Fecha</th><th data-tipo="texto">Proveedor</th><th data-tipo="moneda" style="text-align:left">Dinero entregado</th><th data-tipo="moneda" style="text-align:left">Pago tickets</th><th data-tipo="moneda" style="text-align:left">Quedó de anticipo</th><th data-tipo="texto">Tipo</th><th></th></tr>
       </thead>
       <tbody id="rpg-tabla"></tbody>
       <tfoot id="rpg-totales"></tfoot>

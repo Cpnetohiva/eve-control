@@ -1012,7 +1012,8 @@ function crearTarjetaClienteCxC(grupo) {
 
   const registroCliente = window.EVE_SALDO_CLIENTES.clienteEnMemoria(grupo.cliente);
   const saldoFavor = saldoFavorDeCliente(grupo.cliente);
-  const movimientosSaldo = window.EVE_SALDO_CLIENTES.movimientosDeCliente(registroCliente);
+  // Los movimientos revertidos no se muestran en ninguna lista ni contador (siguen en Firestore como historial).
+  const movimientosSaldo = window.EVE_SALDO_CLIENTES.movimientosDeCliente(registroCliente).filter((m) => !m.revertido);
   // "Ver Movimientos" y su bloque solo existen mientras haya saldo a favor disponible; con el saldo ya consumido el historial
   // sigue consultable dentro de "Ver Detalle".
   const hayAnticipoDisponible = saldoFavor > 0.01;
@@ -1087,10 +1088,10 @@ function crearTarjetaClienteCxC(grupo) {
   return tarjeta;
 }
 
-// Descuentos de la venta que bajaron el saldo de esta partida de CxC (vigentes y revertidos, para que el historial quede a la vista).
+// Descuentos VIGENTES de la venta que bajaron el saldo de esta partida de CxC (los revertidos no se muestran ni se cuentan).
 function descuentosDeCuenta(cuenta) {
   const venta = (window.EVE.ventas || []).find((v) => v.id === cuenta.ventaId);
-  return ((venta && venta.descuentos) || []).filter((d) => (d.aplicaciones || []).some((a) => a.cxcId === cuenta.id));
+  return ((venta && venta.descuentos) || []).filter((d) => d.revertido !== true && (d.aplicaciones || []).some((a) => a.cxcId === cuenta.id));
 }
 
 function puedeAplicarDescuento() {
@@ -1237,7 +1238,7 @@ function crearTablaCuentas(cuentas, nombreCliente) {
       fila.appendChild(celda);
     });
 
-    const abonos = c.abonos || [];
+    const abonos = (c.abonos || []).filter((a) => !a.revertido);
     const celdaAbonos = document.createElement('td');
     const btnAbonos = document.createElement('button');
     btnAbonos.className = 'btn-secondary';

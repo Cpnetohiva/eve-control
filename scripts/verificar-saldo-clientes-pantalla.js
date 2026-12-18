@@ -101,7 +101,7 @@ caso('con saldo y deuda: chip verde, Ver Movimientos colapsado, Aplicar saldo a 
   afirmar(t.includes('✅ ACME — Saldo a favor: $1,696.00 (se aplicará a la próxima venta)'), 'chip verde: ' + t.slice(0, 300));
   afirmar(await page.$('.chip-ok'), 'usa la clase chip-ok de CxP');
   const bs = await botones(page);
-  afirmar(bs.includes('Ver Movimientos (2)'), 'Ver Movimientos (2) (cuenta también el revertido)');
+  afirmar(bs.includes('Ver Movimientos (1)'), 'Ver Movimientos (1): el movimiento revertido no se muestra ni se cuenta');
   afirmar(bs.includes('Aplicar saldo a favor') && bs.includes('Registrar Pago'), 'botones Aplicar y Registrar Pago');
   afirmar(!(await page.$('#cxc-tabla-saldo-favor-ACME')), 'la tabla de movimientos está colapsada por defecto');
   afirmar(t.includes('Total por Cobrar General: $1,000.00'), 'Total por Cobrar General no resta el saldo a favor');
@@ -109,9 +109,8 @@ caso('con saldo y deuda: chip verde, Ver Movimientos colapsado, Aplicar saldo a 
   await page.locator('button', { hasText: 'Ver Movimientos' }).click();
   await page.waitForSelector('#cxc-tabla-saldo-favor-ACME');
   const filas = await page.$$eval('#cxc-tabla-saldo-favor-ACME tr', (rs) => rs.map((r) => Array.from(r.cells).map((c) => c.textContent.trim())));
-  igual(filas.map((f) => [f[1], f[3]]), [['$1,696.00', 'Activo'], ['$300.00', 'Revertido — error']], 'movimientos, más reciente primero');
+  igual(filas.map((f) => [f[1], f[3]]), [['$1,696.00', 'Activo']], 'movimientos vigentes (el revertido no se muestra)');
   igual(filas[0][4], 'Revertir', 'botón Revertir en el anticipo activo');
-  igual(filas[1][4], '', 'sin Revertir en el revertido');
   await page.locator('button', { hasText: 'Ocultar Movimientos' }).click();
   afirmar(!(await page.$('#cxc-tabla-saldo-favor-ACME')), 'se vuelve a colapsar');
   await page.close();

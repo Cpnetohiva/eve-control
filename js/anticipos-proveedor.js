@@ -111,7 +111,8 @@ function construirRecibosBase(recibos, pagos, incluirPagosSueltos, proveedores) 
       dineroOriginalC: pagoTicketsC + anticipoReciboC,
       numTickets: tickets.length,
       formaPago: r.formaPago || '',
-      revertido: pagosGrupo.length > 0 && pagosGrupo.every((p) => p.revertido),
+      // También cuando el propio recibo quedó marcado revertido (reversión de la operación completa: js/revertir-operacion.js).
+      revertido: r.revertido === true || (pagosGrupo.length > 0 && pagosGrupo.every((p) => p.revertido)),
       // Contra la suma de tickets del recibo ORIGINAL (lo revertido no es una diferencia de captura).
       diferenciaTicketsC: pagoTicketsC - sumaTickets,
       recibo: r

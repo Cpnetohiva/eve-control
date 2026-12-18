@@ -326,8 +326,23 @@ function aplicarAbono(cxp, abonoOriginal) {
   };
 }
 
+// Quita de la cuenta los abonos que cumplan esAbonoAQuitar(abono) y los pasa a abonosRevertidos con motivo, quién y cuándo;
+// recalcula pagado, saldo y estado con los abonos que quedan. Función pura, sin escrituras: la usan revertirAbono (un abono) y la
+// reversión de una operación completa (js/revertir-operacion.js), para que ambas apliquen exactamente la misma regla.
+function quitarAbonosCxP(cxp, esAbonoAQuitar, motivo, revertidoPor, fechaReversion) {
+  const todos = cxp.abonos || [];
+  const quitados = todos.filter((a) => esAbonoAQuitar(a));
+  const abonos = todos.filter((a) => !esAbonoAQuitar(a));
+  const pagado = window.redondearCentavos(abonos.reduce((acc, a) => acc + (Number(a.monto) || 0), 0));
+  const saldo = window.redondearCentavos(cxp.total - pagado);
+  const fecha = fechaReversion || new Date().toISOString();
+  const abonosRevertidos = [...(cxp.abonosRevertidos || []), ...quitados.map((a) => ({ ...a, motivo, revertidoPor, fechaReversion: fecha }))];
+  return { abonos, abonosRevertidos, pagado, saldo, estado: calcularEstado(pagado, saldo) };
+}
+
 window.EVE_CXP = {
   fechaCorteVigente,
+  quitarAbonosCxP,
   calcularCxP,
   calcularEstado,
   esLiquidadoCxP,
@@ -540,13 +555,7 @@ async function revertirAbono(cxpId, abonoId, motivo, revertidoPor) {
   const abono = cxp.abonos.find((a) => a.abonoId === abonoId);
   if (!abono) throw new Error('Este abono no tiene un identificador válido y no puede revertirse (dato anterior al fix de reversión).');
   validarAnticipoNoConsumido(cxp.proveedor, abono.grupoPagoId);
-  const abonos = cxp.abonos.filter((a) => a.abonoId !== abonoId);
-  const pagado = window.redondearCentavos(abonos.reduce((acc, a) => acc + (Number(a.monto) || 0), 0));
-  const saldo = window.redondearCentavos(cxp.total - pagado);
-  const estado = calcularEstado(pagado, saldo);
-  const abonoRevertido = { ...abono, motivo, revertidoPor, fechaReversion: new Date().toISOString() };
-  const abonosRevertidos = [...(cxp.abonosRevertidos || []), abonoRevertido];
-  const cambios = { abonos, abonosRevertidos, pagado, saldo, estado };
+  const cambios = quitarAbonosCxP(cxp, (a) => a.abonoId === abonoId, motivo, revertidoPor);
   await window.actualizarDato('cuentas_por_pagar', cxpId, cambios);
   Object.assign(cxp, cambios);
   if (abono.grupoPagoId) {
@@ -2546,7 +2555,8 @@ function crearTarjetaProveedorCxP(grupo, opcionesExportar) {
 
   const proveedorRegistro = window.EVE.proveedores.find((p) => p.nombre === grupo.proveedor);
   const saldoAFavorTotal = totalSaldoAFavor(proveedorRegistro && proveedorRegistro.saldoAFavor);
-  const movimientosSaldo = movimientosSaldoAFavor(proveedorRegistro);
+  // Los movimientos revertidos no se muestran en ninguna lista ni contador (siguen en Firestore como historial).
+  const movimientosSaldo = movimientosSaldoAFavor(proveedorRegistro).filter((m) => !m.revertido);
   // "Ver Movimientos" y su bloque solo existen mientras haya saldo a favor disponible; con anticipos ya consumidos
   // el historial no se borra y sigue consultable dentro de "Ver Detalle".
   const hayAnticipoDisponible = saldoAFavorTotal > 0.01;
@@ -3059,7 +3069,7 @@ function agruparPagosPorDiaCxP(cuentas, movimientos) {
 function construirFilasPagosPorDiaCxP(dias, filasAnticipo) {
   return [
     ...dias.map((dia) => ({ tipo: 'dia', fecha: dia.fecha, dia })),
-    ...filasAnticipo.map((a) => ({ tipo: 'anticipo', fecha: a.fecha, monto: a.monto }))
+    ...filasAnticipo.map((a) => ({ tipo: 'anticipo', fecha: a.fecha, monto: a.monto, grupoPagoId: a.grupoPagoId || '' }))
   ].sort((a, b) => (a.fecha === b.fecha ? (a.tipo === b.tipo ? 0 : (a.tipo === 'dia' ? -1 : 1)) : (a.fecha < b.fecha ? 1 : -1)));
 }
 
@@ -3146,6 +3156,12 @@ function crearResumenSaldoAFavorPagosCxP(resumen) {
   return caja;
 }
 
+// Botón «Revertir» de un renglón de Pagos por día (js/revertir-operacion.js); null sin escritura en CxP o sin grupoPagoId.
+function crearBotonRevertirOperacionCxP(grupos) {
+  if (!window.EVE_REVERTIR_OPERACION) return null;
+  return window.EVE_REVERTIR_OPERACION.crearBoton(grupos, { alTerminar: () => llenarVistaProveedores() });
+}
+
 // Claves abiertas ('proveedor' o 'proveedor|fecha'); sobreviven al re-render de la vista.
 const cxpPagosPorDiaAbierto = new Set();
 
@@ -3154,7 +3170,12 @@ function crearPagosPorDiaCxP(cuentas, nombreProveedor) {
   const movimientos = movimientosSaldoAFavor(registroProveedor);
   const dias = agruparPagosPorDiaCxP(cuentas, movimientos);
   const resumenSaldo = resumirSaldoAFavorCxP(movimientos);
-  const filas = construirFilasPagosPorDiaCxP(dias, resumenSaldo.filasAnticipo);
+  // grupoPagoId de cada fila de anticipo (para su botón Revertir): mismos movimientos y mismo orden que el motor (activos, positivos,
+  // por fecha y luego por posición).
+  const anticiposActivos = movimientos.map((m, i) => ({ m, i })).filter(({ m }) => m && !m.revertido && centavosCxP(m.monto) > 0)
+    .sort((a, b) => (String(a.m.fecha || '') === String(b.m.fecha || '') ? a.i - b.i : (String(a.m.fecha || '') < String(b.m.fecha || '') ? -1 : 1)));
+  const filasAnticipo = resumenSaldo.filasAnticipo.map((a, i) => ({ ...a, grupoPagoId: (anticiposActivos[i] && anticiposActivos[i].m.grupoPagoId) || '' }));
+  const filas = construirFilasPagosPorDiaCxP(dias, filasAnticipo);
   const celdasForma = [];
   let tablaDias = null;
   const envoltura = document.createElement('div');
@@ -3212,7 +3233,7 @@ function crearPagosPorDiaCxP(cuentas, nombreProveedor) {
 
   const tabla = document.createElement('table');
   tabla.className = 'tabla-destaraje';
-  tabla.innerHTML = '<thead><tr><th data-tipo="fecha">Fecha de pago</th><th data-tipo="moneda">Total pagado</th><th data-tipo="texto">Forma de pago</th><th data-tipo="numero">Tickets cubiertos</th><th></th></tr></thead>';
+  tabla.innerHTML = '<thead><tr><th data-tipo="fecha">Fecha de pago</th><th data-tipo="moneda">Total pagado</th><th data-tipo="texto">Forma de pago</th><th data-tipo="numero">Tickets cubiertos</th><th></th><th></th></tr></thead>';
   const tbody = document.createElement('tbody');
   // id fijo por proveedor: el orden elegido (módulo de ordenamiento) sobrevive al repintar la vista.
   tbody.id = `cxp-pagos-dias-${nombreProveedor}`;
@@ -3232,7 +3253,11 @@ function crearPagosPorDiaCxP(cuentas, nombreProveedor) {
       const celdaSin = document.createElement('td');
       celdaSin.textContent = '—';
       const celdaVacia = document.createElement('td');
-      [celdaFechaAnticipo, celdaMonto, celdaEtiqueta, celdaSin, celdaVacia].forEach((celda) => filaAnticipo.appendChild(celda));
+      // Revertir la operación que dejó el anticipo (p. ej. un «Solo anticipo», que no tiene día de pago propio).
+      const celdaRevertirAnticipo = document.createElement('td');
+      const btnRevertirAnticipo = crearBotonRevertirOperacionCxP([item.grupoPagoId]);
+      if (btnRevertirAnticipo) celdaRevertirAnticipo.appendChild(btnRevertirAnticipo);
+      [celdaFechaAnticipo, celdaMonto, celdaEtiqueta, celdaSin, celdaVacia, celdaRevertirAnticipo].forEach((celda) => filaAnticipo.appendChild(celda));
       tbody.appendChild(filaAnticipo);
       return;
     }
@@ -3255,13 +3280,18 @@ function crearPagosPorDiaCxP(cuentas, nombreProveedor) {
     boton.textContent = cxpPagosPorDiaAbierto.has(clave) ? 'Ocultar' : 'Ver tickets';
     celdaToggle.appendChild(boton);
     fila.appendChild(celdaToggle);
+    // Revertir: toda la operación (grupoPagoId) del día; si el día tiene varias, el modal pide elegir cuál.
+    const celdaRevertir = document.createElement('td');
+    const btnRevertir = crearBotonRevertirOperacionCxP(dia.grupos.map((g) => g.grupoPagoId));
+    if (btnRevertir) celdaRevertir.appendChild(btnRevertir);
+    fila.appendChild(celdaRevertir);
     tbody.appendChild(fila);
 
     const filaDetalle = document.createElement('tr');
     filaDetalle.setAttribute('data-fila-ligada', '1'); // viaja junto a su día al ordenar
     filaDetalle.style.display = cxpPagosPorDiaAbierto.has(clave) ? '' : 'none';
     const celdaDetalle = document.createElement('td');
-    celdaDetalle.colSpan = 5;
+    celdaDetalle.colSpan = 6;
     // En pantallas angostas la tabla del detalle se desplaza por su cuenta en vez de ensanchar todo el bloque.
     const envolturaLista = document.createElement('div');
     envolturaLista.style.cssText = 'overflow-x:auto;max-width:100%';
@@ -3442,7 +3472,7 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
       celdaPagadoEl.textContent = fechaPagadoEl ? window.formatearFecha(fechaPagadoEl) : '';
       fila.appendChild(celdaPagadoEl);
 
-      const abonos = c.abonos || [];
+      const abonos = (c.abonos || []).filter((a) => !a.revertido);
       const celdaAbonos = document.createElement('td');
       const btnAbonos = document.createElement('button');
       btnAbonos.className = 'btn-secondary';
@@ -4517,8 +4547,7 @@ function construirFilasCSVCxPResumen(cuentas) {
     'Pagado': c.pagado,
     'Saldo': c.saldo,
     'Estado': c.estado,
-    'Cantidad Abonos': (c.abonos || []).length,
-    'Cantidad Abonos Revertidos': (c.abonosRevertidos || []).length
+    'Cantidad Abonos': (c.abonos || []).length
   }));
 }
 
@@ -4539,22 +4568,6 @@ function construirFilasCSVCxPAbonos(cuentas) {
         'Motivo Reversión': '',
         'Revertido Por': '',
         'Fecha Reversión': ''
-      });
-    });
-    (c.abonosRevertidos || []).forEach((a) => {
-      filas.push({
-        'Ticket': c.ticket,
-        'Proveedor': c.proveedor,
-        'Material': c.material,
-        'Monto': a.monto,
-        'Fecha': a.fecha,
-        'Referencia': a.referencia || '',
-        'Registrado Por': a.registradoPor || '',
-        'Grupo Pago ID': a.grupoPagoId || '',
-        'Estado Abono': 'Revertido',
-        'Motivo Reversión': a.motivo || '',
-        'Revertido Por': a.revertidoPor || '',
-        'Fecha Reversión': a.fechaReversion || ''
       });
     });
   });

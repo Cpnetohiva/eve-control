@@ -179,7 +179,7 @@ caso('la lectura de recibos_pago es una sola y no incluye los grupos pagados con
 caso("'Historial de movimientos de saldo a favor (n)': desplegable cerrado por defecto, mismo patrón que 'Pagos por día', con el contador = movimientos", async (browser) => {
   const page = await nuevaPagina(browser);
   const resumen = page.locator('details.cxp-historial-saldo-favor > summary');
-  igual(await resumen.textContent(), `Historial de movimientos de saldo a favor (${SALDO.length})`, 'contador = movimientos (incluye el revertido)');
+  igual(await resumen.textContent(), `Historial de movimientos de saldo a favor (${SALDO.filter((m) => !m.revertido).length})`, 'contador = movimientos vigentes (los revertidos no se muestran)');
   igual(await page.$eval('details.cxp-historial-saldo-favor', (d) => d.open), false, 'cerrado por defecto');
   afirmar(!(await page.locator('details.cxp-historial-saldo-favor table').isVisible()), 'tabla oculta mientras está cerrado');
   // Mismo patrón que 'Pagos por día': <details>/<summary> nativo con el mismo estilo de cabecera.
@@ -192,7 +192,7 @@ caso("'Historial de movimientos de saldo a favor (n)': desplegable cerrado por d
   await resumen.click();
   igual(await page.$eval('details.cxp-historial-saldo-favor', (d) => d.open), true, 'abre al hacer clic');
   afirmar(await page.locator('details.cxp-historial-saldo-favor table').isVisible(), 'tabla visible al abrir');
-  igual(await page.$$eval('details.cxp-historial-saldo-favor tbody tr', (f) => f.length), SALDO.length, 'la tabla actual muestra todos los movimientos');
+  igual(await page.$$eval('details.cxp-historial-saldo-favor tbody tr', (f) => f.length), SALDO.filter((m) => !m.revertido).length, 'la tabla muestra los movimientos vigentes (sin revertidos)');
   igual(await page.$$eval('details.cxp-historial-saldo-favor thead th', (t) => t.map((x) => x.textContent)), ['Fecha', 'Monto', 'Motivo', 'Estado', ''], 'tabla interna sin cambios');
 });
 

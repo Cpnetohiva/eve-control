@@ -92,11 +92,10 @@ caso('columnas Fecha, Proveedor, Dinero entregado, Pago tickets, Quedó de antic
 caso('Esta semana (lunes 07/12 a domingo 13/12): recibo de JUANA 50,000.00 = 18,319.00 + 31,681.00 y uso de anticipo en gris que no suma', async (browser) => {
   const page = await nuevaPagina(browser);
   igual(await filas(page), [
-    { clase: 'rpg-fila-uso', gris: true, celdas: ['11/12/2026', 'JUANA', '—', '$10,000.00', '—', 'Uso de anticipo (sin dinero nuevo) · ticket 5201'] },
     { clase: 'rpg-fila-recibo', gris: false, celdas: ['10/12/2026', 'PEDRO', '$700.00', '$700.00', '$0.00', 'Pago de tickets'] },
     { clase: 'rpg-fila-recibo', gris: false, celdas: ['09/12/2026', 'JUANA', '$50,000.00', '$18,319.00', '$31,681.00', 'Pago + anticipo'] }
   ], 'filas');
-  igual(await totales(page), ['Totales del periodo', '$50,700.00', '$19,019.00', '$31,681.00', 'Uso de anticipo (sin dinero nuevo): $10,000.00'], 'totales');
+  igual(await totales(page), ['Totales del periodo', '$50,700.00', '$19,019.00', '$31,681.00'], 'totales (sin Uso de anticipo: no es dinero nuevo)');
   afirmar(page.errores.length === 0, `errores: ${page.errores.join(' | ')}`);
 });
 
@@ -104,8 +103,6 @@ caso('Semana pasada (30/11 a 06/12): recibo 01/12 de 100,000.00 = 22,954.00 + 77
   const page = await nuevaPagina(browser);
   await periodo(page, 'semana_pasada');
   igual((await filas(page)).map((f) => [f.clase, f.celdas[0], f.celdas[2], f.celdas[3], f.celdas[4]]), [
-    ['rpg-fila-uso', '05/12/2026', '—', '$30,000.00', '—'],
-    ['rpg-fila-uso', '03/12/2026', '—', '$40,000.00', '—'],
     ['rpg-fila-recibo', '01/12/2026', '$100,000.00', '$22,954.00', '$77,046.00']
   ], 'filas');
   igual((await totales(page)).slice(1, 4), ['$100,000.00', '$22,954.00', '$77,046.00'], 'totales');
@@ -116,9 +113,9 @@ caso('Este mes, Mes pasado y Personalizado; filtro por proveedor', async (browse
   await periodo(page, 'mes');
   igual((await totales(page)).slice(1, 4), ['$150,700.00', '$41,973.00', '$108,727.00'], 'este mes');
   await page.selectOption('#rpg-filtro-proveedor', 'JUANA');
-  igual((await totales(page)).slice(1, 5), ['$150,000.00', '$41,273.00', '$108,727.00', 'Uso de anticipo (sin dinero nuevo): $80,000.00'], 'este mes JUANA');
+  igual((await totales(page)).slice(1, 5), ['$150,000.00', '$41,273.00', '$108,727.00'], 'este mes JUANA (sin Uso de anticipo)');
   await periodo(page, 'mes_pasado');
-  igual((await filas(page)).map((f) => [f.clase, f.celdas[0]]), [['rpg-fila-uso', '25/11/2026'], ['rpg-fila-recibo', '20/11/2026']], 'mes pasado');
+  igual((await filas(page)).map((f) => [f.clase, f.celdas[0]]), [['rpg-fila-recibo', '20/11/2026']], 'mes pasado');
   igual((await totales(page))[1], '$6,000.00', 'mes pasado: 1,000 + 5,000');
   await periodo(page, 'personalizado', '2026-12-09', '2026-12-09');
   afirmar(await page.isVisible('#rpg-filtro-desde'), 'Desde visible en Personalizado');
