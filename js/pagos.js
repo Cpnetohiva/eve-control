@@ -970,6 +970,13 @@ async function manejarEnvioEdicion(evento) {
       return;
     }
   }
+  // Ticket con abonos vigentes en CxP: kg, material y precio no se editan aquí (Admin → Ajustar ticket; los demás → aviso).
+  const cuentaConPagos = anterior && window.EVE_AJUSTAR_TICKET ? window.EVE_AJUSTAR_TICKET.cuentaQueBloqueaEdicion(anterior, datos) : null;
+  if (cuentaConPagos) {
+    cerrarModalEdicion();
+    window.EVE_AJUSTAR_TICKET.abrirOAvisar(cuentaConPagos, { alTerminar: () => renderizarVista() });
+    return;
+  }
   try {
     const registro = construirRegistroDesdeFormulario(datos);
     if (nota) registro.nota = nota;
@@ -1228,6 +1235,18 @@ function construirFilaTabla(registro) {
       celda.appendChild(document.createTextNode(' '));
       celda.appendChild(crearChip('Abono a saldo inicial', 'chip-ok'));
     }
+    // Pagado (séptima columna): si parte del ticket se cubrió con anticipo en este mismo pago (Ajustar ticket subió el total), se
+    // muestra al lado («+ $847.00 anticipo»). No se suma al Total Pagado ni al Flujo: pagado sigue siendo el efectivo.
+    if (indice === 6 && !registro.revertido && window.EVE_AJUSTAR_TICKET) {
+      const parteAnticipo = window.EVE_AJUSTAR_TICKET.parteAnticipoDelPago(registro);
+      if (parteAnticipo > 0) {
+        const extra = document.createElement('span');
+        extra.className = 'pagos-parte-anticipo';
+        extra.style.cssText = 'display:block;font-size:0.8rem;color:var(--gris-texto,#555)';
+        extra.textContent = `+ ${window.formatearMoneda(parteAnticipo)} anticipo`;
+        celda.appendChild(extra);
+      }
+    }
     fila.appendChild(celda);
   });
   const celdaAcciones = document.createElement('td');
@@ -1251,10 +1270,7 @@ function construirFilaTabla(registro) {
   }
   // Ticket con pagos aplicados en CxP: un Admin puede ajustar kg, material y precio sin tocar el pago (js/ajustar-ticket.js).
   if (!registro.revertido && registro.ticket && window.EVE_AJUSTAR_TICKET) {
-    const delTicket = (window.EVE.cuentasPorPagar || []).filter((c) => String(c.ticket) === String(registro.ticket)
-      && window.normalizarProveedor(c.proveedor) === window.normalizarProveedor(registro.proveedor));
-    const cuenta = delTicket.length === 1 ? delTicket[0]
-      : delTicket.find((c) => window.normalizarMaterial(c.material) === window.normalizarMaterial(registro.material));
+    const cuenta = window.EVE_AJUSTAR_TICKET.cuentaDeRegistroPago(registro);
     const botonAjuste = window.EVE_AJUSTAR_TICKET.crearBoton(cuenta, { alTerminar: () => renderizarVista() });
     if (botonAjuste) celdaAcciones.appendChild(botonAjuste);
   }

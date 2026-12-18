@@ -793,10 +793,35 @@ async function verificarSinPagosFrescos(cxp) {
   }
 }
 
+// Edición directa (Ajustar precio, Editar material, Editar kg) de un ticket con abonos vigentes: no escribe. Un Admin usa «Ajustar
+// ticket» (js/ajustar-ticket.js), que no toca el dinero de los pagos. Revisa memoria y relee la cuenta (otra sesión pudo abonar).
+const MENSAJE_TICKET_CON_PAGOS = 'Este ticket ya tiene pagos; solo un Admin puede ajustarlo con Ajustar ticket.';
+
+function tieneAbonosVigentesCxP(cxp) {
+  return (Number(cxp && cxp.pagado) || 0) > 0.005 || ((cxp && cxp.abonos) || []).some((a) => a && !a.revertido);
+}
+
+async function exigirTicketSinPagos(cxp) {
+  if (tieneAbonosVigentesCxP(cxp)) throw new Error(MENSAJE_TICKET_CON_PAGOS);
+  const docFresco = await window.db.collection('cuentas_por_pagar').doc(cxp.id).get();
+  if (!docFresco.exists) throw new Error('Esta cuenta ya no existe — probablemente fue eliminada. Recarga la página.');
+  Object.assign(cxp, docFresco.data());
+  if (tieneAbonosVigentesCxP(cxp)) throw new Error(MENSAJE_TICKET_CON_PAGOS);
+}
+
+// Botones viejos con abonos vigentes: Admin → abre «Ajustar ticket»; los demás → el aviso.
+function abrirAjusteTicketOAvisar(cxp, alTerminar) {
+  if (window.EVE_AJUSTAR_TICKET && window.puedeEscribir('admin')) {
+    window.EVE_AJUSTAR_TICKET.abrir(cxp.id, { alTerminar });
+  } else {
+    window.showError(MENSAJE_TICKET_CON_PAGOS);
+  }
+}
+
 async function ajustarPrecioCxP(cxpId, precioNegociado, motivo, ajustadoPor) {
   const cxp = window.EVE.cuentasPorPagar.find((c) => c.id === cxpId);
   if (!cxp) return;
-  await verificarSinPagosFrescos(cxp);
+  await exigirTicketSinPagos(cxp);
   const kg = Number(cxp.kg) || 0;
   const comision = Number(cxp.comisionPorKg) || 0;
   const precioBase = precioNegociado !== null ? Number(precioNegociado) : cxp.precioAplicado;
@@ -831,7 +856,7 @@ async function ajustarIvaCxP(cxpId, iva, ajustadoPor) {
 async function editarMaterialCxP(cxpId, materialNuevo, motivo, editadoPor) {
   const cxp = window.EVE.cuentasPorPagar.find((c) => c.id === cxpId);
   if (!cxp) return;
-  await verificarSinPagosFrescos(cxp);
+  await exigirTicketSinPagos(cxp);
   const materialUpper = (materialNuevo || '').toString().trim().toUpperCase();
   if (!materialUpper) {
     throw new Error('El material es obligatorio');
@@ -1010,6 +1035,7 @@ async function corregirKgCxP(cxpId, kgNuevo, motivo, editadoPor, opciones) {
   const kg = validarKgCorreccion(kgNuevo);
   const motivoLimpio = (motivo || '').toString().trim();
   if (!motivoLimpio) throw new Error('El motivo es obligatorio');
+  if (!esCxPSaldoInicial(cxp)) await exigirTicketSinPagos(cxp);
   await validarCxPEditableKg(cxp);
 
   const filas = (await consultarPorTicket('destaraje', cxp.ticket))
@@ -1904,6 +1930,10 @@ Object.assign(window.EVE_CXP, {
   revertirPagosSiExiste,
   ajustarPrecioCxP,
   editarMaterialCxP,
+  MENSAJE_TICKET_CON_PAGOS,
+  tieneAbonosVigentesCxP,
+  abrirAjusteTicketOAvisar,
+  tablaTicketsReciboCxP,
   editarProveedorCxP,
   ofrecerActualizarProveedorDesdeBascula,
   nombresProveedoresCxP,
@@ -3677,9 +3707,9 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
         if (esSaldoInicial) {
           btnAjuste.disabled = true;
           btnAjuste.title = 'Esta cuenta es un saldo inicial histórico y no tiene precio/material aplicable.';
-        } else if (c.pagado > 0) {
-          btnAjuste.disabled = true;
-          btnAjuste.title = 'No se puede ajustar el precio: esta cuenta ya tiene abonos aplicados. Revierte los abonos primero.';
+        } else if (tieneAbonosVigentesCxP(c)) {
+          btnAjuste.title = MENSAJE_TICKET_CON_PAGOS;
+          btnAjuste.addEventListener('click', () => abrirAjusteTicketOAvisar(c, () => renderizarVistaActiva()));
         } else {
           btnAjuste.addEventListener('click', async () => {
             const precioActual = c.precioNegociado !== null && c.precioNegociado !== undefined ? c.precioNegociado : c.precioAplicado;
@@ -3714,9 +3744,9 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
       if (esSaldoInicial) {
         btnMaterial.disabled = true;
         btnMaterial.title = 'Esta cuenta es un saldo inicial histórico y no tiene precio/material aplicable.';
-      } else if (c.pagado > 0) {
-        btnMaterial.disabled = true;
-        btnMaterial.title = 'No se puede editar el material: esta cuenta ya tiene abonos aplicados. Revierte los abonos primero.';
+      } else if (tieneAbonosVigentesCxP(c)) {
+        btnMaterial.title = MENSAJE_TICKET_CON_PAGOS;
+        btnMaterial.addEventListener('click', () => abrirAjusteTicketOAvisar(c, () => renderizarVistaActiva()));
       } else {
         btnMaterial.addEventListener('click', async () => {
           const entradaMaterial = window.prompt('Nuevo material:', c.material);
@@ -3747,9 +3777,9 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
         if (esSaldoInicial) {
           btnKg.disabled = true;
           btnKg.title = 'Esta cuenta es un saldo inicial histórico y no tiene kg aplicable.';
-        } else if (c.pagado > 0 || (c.abonos || []).length > 0) {
-          btnKg.disabled = true;
-          btnKg.title = `No se puede editar el kg: esta cuenta ya tiene abonos aplicados. ${window.EVE_CXP.MENSAJE_CXP_CON_ABONOS}.`;
+        } else if (tieneAbonosVigentesCxP(c) || (c.abonos || []).length > 0) {
+          btnKg.title = MENSAJE_TICKET_CON_PAGOS;
+          btnKg.addEventListener('click', () => abrirAjusteTicketOAvisar(c, () => renderizarVistaActiva()));
         } else if (!window.puedeEscribir('destaraje')) {
           btnKg.disabled = true;
           btnKg.title = 'Editar el kg también actualiza el registro de Báscula del ticket: requiere permiso de escritura en Báscula.';
@@ -4577,19 +4607,37 @@ function generarPDFRecibo(recibo, final) {
     y = dibujarResumenDineroEntregadoPDF(pdf, recibo, y, anchoPagina);
   }
 
+  const cuerpoTickets = recibo.tickets.map((t) => {
+    const esPendiente = t.montoAsignado !== undefined;
+    const montoAsignado = esPendiente ? t.montoAsignado : t.monto;
+    const saldoRestante = esPendiente ? Math.max(0, Number(t.saldo || 0) - Number(montoAsignado || 0)) : Number(t.saldo || 0);
+    const estadoTicket = saldoRestante <= 0.01 ? 'Liquidado' : 'Abono parcial';
+    return [t.ticket, t.material, t.kg, window.formatearMoneda(t.precio), window.formatearMoneda(montoAsignado), window.formatearMoneda(saldoRestante), estadoTicket];
+  });
+  // Formato nuevo: el monto asignado de cada ticket es el histórico; cada ajuste posterior del grupo es un renglón y la suma = Pago tickets.
+  const tablaRecibo = formatoNuevo ? tablaTicketsReciboCxP(recibo) : null;
+  if (tablaRecibo) {
+    tablaRecibo.ajustes.forEach((a) => cuerpoTickets.push([{ content: a.texto, colSpan: 4 }, window.formatearMoneda(a.montoC / 100), '', '']));
+    if (tablaRecibo.ajustes.length) {
+      cuerpoTickets.push([{ content: 'Suma de la tabla', colSpan: 4, styles: { fontStyle: 'bold' } }, { content: window.formatearMoneda(tablaRecibo.suma), styles: { fontStyle: 'bold' } }, '', '']);
+    }
+  }
   pdf.autoTable({
     startY: y,
     head: [['Ticket', 'Material', 'Kg', 'Precio', 'Monto asignado', 'Saldo restante', 'Estado']],
-    body: recibo.tickets.map((t) => {
-      const esPendiente = t.montoAsignado !== undefined;
-      const montoAsignado = esPendiente ? t.montoAsignado : t.monto;
-      const saldoRestante = esPendiente ? Math.max(0, Number(t.saldo || 0) - Number(montoAsignado || 0)) : Number(t.saldo || 0);
-      const estadoTicket = saldoRestante <= 0.01 ? 'Liquidado' : 'Abono parcial';
-      return [t.ticket, t.material, t.kg, window.formatearMoneda(t.precio), window.formatearMoneda(montoAsignado), window.formatearMoneda(saldoRestante), estadoTicket];
-    }),
+    body: cuerpoTickets,
     headStyles: { fillColor: COLOR_MARCA_PDF }
   });
   y = pdf.lastAutoTable.finalY + 10;
+  if (tablaRecibo && !tablaRecibo.cuadra) {
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setTextColor(180, 0, 0);
+    pdf.text(avisoTablaReciboCxP(tablaRecibo), 14, y, { maxWidth: anchoPagina - 28 });
+    pdf.setTextColor(0, 0, 0);
+    pdf.setFont('helvetica', 'normal');
+    y += 12;
+  }
 
   if (!formatoNuevo) {
     pdf.setFontSize(13);
@@ -4629,6 +4677,21 @@ function generarPDFRecibo(recibo, final) {
     ? `Recibo_Pago_${recibo.proveedor}_${recibo.fecha}.pdf`
     : `Recibo_Pendiente_${recibo.proveedor}_${recibo.fecha}.pdf`;
   pdf.save(nombreArchivo);
+}
+
+// Tabla del recibo con los datos en memoria (motor común, EVE_ANTICIPOS.tablaTicketsRecibo).
+function tablaTicketsReciboCxP(recibo) {
+  if (!window.EVE_ANTICIPOS || typeof window.EVE_ANTICIPOS.tablaTicketsRecibo !== 'function') return null;
+  const eve = window.EVE || {};
+  return window.EVE_ANTICIPOS.tablaTicketsRecibo(recibo, {
+    proveedores: Array.isArray(eve.proveedores) ? eve.proveedores : [],
+    pagos: eve.registrosPagos || [],
+    cuentas: eve.cuentasPorPagar || []
+  });
+}
+
+function avisoTablaReciboCxP(tabla) {
+  return `Aviso: la tabla de tickets suma ${window.formatearMoneda(tabla.suma)} y Pago tickets es ${window.formatearMoneda(tabla.pagoTickets)} (diferencia ${window.formatearMoneda(tabla.diferencia)}). Revisa este recibo en CxP.`;
 }
 
 // Bloques DINERO ENTREGADO HOY y ANTICIPO DEL PROVEEDOR. Las cifras salen del motor común (window.EVE_ANTICIPOS.desgloseRecibo) con

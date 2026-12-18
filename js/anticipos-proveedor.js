@@ -350,6 +350,56 @@ function desgloseRecibo(recibo, datos) {
   return resultado.recibos.find((r) => r.id === propio.id) || null;
 }
 
+// Tabla de tickets de UN recibo (PDF): conserva el monto asignado histórico de cada ticket y agrega un renglón por cada parte del grupo
+// que cambió después: movimientos 'ajuste-ticket' / 'reversion-aplicacion' vigentes (−monto: uno negativo se tomó del anticipo y suma
+// al ticket; uno positivo regresó al anticipo y resta) y pagos de ticket del grupo marcados revertido. La suma debe ser igual a Pago
+// tickets del encabezado (desgloseRecibo); si no cuadra, cuadra = false y el recibo muestra un aviso (no se oculta la diferencia).
+// datos: { proveedores, pagos, recibos, cuentas (CxP, para material y precio vigentes del ticket ajustado) }.
+function tablaTicketsRecibo(recibo, datos) {
+  const d = datos || {};
+  const num = (c) => (Math.abs(c) / 100).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tickets = (Array.isArray(recibo && recibo.tickets) ? recibo.tickets : []).filter(Boolean).map((tk) => ({
+    ticket: tk.ticket, material: tk.material || '', kg: tk.kg, precio: tk.precio,
+    montoC: centavos(tk.montoAsignado !== undefined ? tk.montoAsignado : tk.monto), saldo: tk.saldo, original: tk
+  }));
+  const g = recibo && recibo.grupoPagoId;
+  const proveedor = normalizarNombre(recibo && recibo.proveedor);
+  const ajustes = [];
+  if (g) {
+    (d.proveedores || []).filter((p) => p && normalizarNombre(p.nombre || p.id) === proveedor).forEach((p) => {
+      (Array.isArray(p.saldoAFavor) ? p.saldoAFavor : []).forEach((m) => {
+        if (!m || m.revertido || m.grupoPagoId !== g || !esMovimientoAjuste(m)) return;
+        const montoC = -centavos(m.monto);
+        if (montoC === 0) return;
+        const ticket = String(m.ticket || ticketDeMotivo(m.motivo) || '');
+        const cuenta = (d.cuentas || []).find((c) => c && String(c.ticket) === ticket && normalizarNombre(c.proveedor) === proveedor
+          && (!m.material || String(c.material || '').toUpperCase() === String(m.material).toUpperCase()));
+        const material = m.material || (cuenta && cuenta.material) || '';
+        const precioNum = Number(m.precioKg !== undefined ? m.precioKg : (cuenta && cuenta.precioEfectivo));
+        const detalle = material ? ` (${material}${Number.isFinite(precioNum) && precioNum > 0 ? ` a ${precioNum.toFixed(2)}` : ''})` : '';
+        const nombre = m.tipo === 'reversion-aplicacion' ? 'Reversión de aplicación ticket' : 'Ajuste ticket';
+        ajustes.push({
+          tipo: m.tipo, ticket, material, precio: Number.isFinite(precioNum) ? precioNum : null, montoC, fecha: normalizarFecha(m.fecha),
+          texto: `${nombre} ${ticket}${detalle}: ${montoC > 0 ? '+' : '−'}${num(montoC)}, ${montoC > 0 ? 'tomado del anticipo' : 'regresado al anticipo'}`
+        });
+      });
+    });
+    (d.pagos || []).forEach((p) => {
+      if (!p || p.grupoPagoId !== g || !p.revertido || p.origen === 'anticipo') return;
+      const montoC = -centavos(p.pagado);
+      if (montoC === 0) return;
+      ajustes.push({ tipo: 'pago-revertido', ticket: String(p.ticket || ''), material: p.material || '', precio: null, montoC, fecha: normalizarFecha(p.fechaReversion),
+        texto: `Pago revertido ticket ${p.ticket || ''}: −${num(montoC)}` });
+    });
+  }
+  const sumaC = tickets.reduce((s, x) => s + x.montoC, 0) + ajustes.reduce((s, x) => s + x.montoC, 0);
+  const fila = recibo ? desgloseRecibo(recibo, d) : null;
+  const pagoTicketsC = fila ? centavos(fila.pagoTickets) : tickets.reduce((s, x) => s + x.montoC, 0);
+  return {
+    tickets, ajustes, suma: pesos(sumaC), pagoTickets: pesos(pagoTicketsC), cuadra: sumaC === pagoTicketsC, diferencia: pesos(sumaC - pagoTicketsC)
+  };
+}
+
 function usaFormatoNuevo(recibo) {
   return normalizarFecha(recibo && recibo.fecha) >= FECHA_FORMATO_NUEVO;
 }
@@ -882,6 +932,7 @@ window.EVE_ANTICIPOS = {
   PALABRAS_PROHIBIDAS_ESTADO,
   calcularAnticiposProveedor,
   desgloseRecibo,
+  tablaTicketsRecibo,
   usaFormatoNuevo,
   normalizarFecha,
   rangoPeriodo,

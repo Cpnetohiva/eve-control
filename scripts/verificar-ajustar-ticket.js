@@ -429,6 +429,212 @@ caso('Uso de anticipo (movimiento negativo): se sigue revirtiendo y regresa al s
   await page.close();
 });
 
+// ── Precio en Pagos, tabla del recibo y botones viejos (2026-12-18, segunda parte) ──
+
+// NOYOLA ya reparado (tools/diag/reparar_noyola.js): el 1834 a 8.50 (10,285) liquidado con el pago del 17/12; 847 tomados del anticipo
+// (movimiento ajuste-ticket −847 del grupo). El documento de pagos del 1834 sigue con pagado 9,438.
+function escenarioReparado() {
+  const esc = escenarioNoyola();
+  const c = esc.cuentas_por_pagar.find((x) => x.id === 'c1834');
+  Object.assign(c, { precioNegociado: 8.4, precioEfectivo: 8.5, montoMaterial: 10164, total: 10285, pagado: 10285, saldo: 0, estado: 'liquidado',
+    abonos: [abono('ab-1834', 10285, '2026-12-17', G)] });
+  esc.proveedores[0].saldoAFavor.push({ monto: -847, fecha: '2026-12-17', motivo: 'Ajuste del ticket 1834', grupoPagoId: G, tipo: 'ajuste-ticket', ticket: '1834', revertido: false });
+  return esc;
+}
+
+// PDF falso: guarda el cuerpo de la tabla y los textos.
+const pdfDelRecibo = (page, reciboId) => page.evaluate((id) => {
+  const capturado = { cuerpo: [], textos: [] };
+  window.jspdf = { jsPDF: function () {
+    return { internal: { pageSize: { getWidth: () => 210 } }, setFontSize() {}, setFont() {}, setTextColor() {}, setDrawColor() {}, setLineWidth() {}, rect() {}, line() {},
+      addImage() {}, save() {}, text: (t) => capturado.textos.push(String(t)),
+      autoTable(op) { capturado.cuerpo = op.body.map((f) => f.map((c) => (c && typeof c === 'object' ? c.content : c))); this.lastAutoTable = { finalY: 100 }; } };
+  } };
+  const recibo = { ...window.__tablas.recibos_pago[id], id, firmaBase64: 'data:image/png;base64,x' };
+  window.EVE_CXP.generarPDFRecibo(recibo, true);
+  return capturado;
+}, reciboId);
+
+const tablaRecibo = (page) => page.evaluate(() => {
+  const t = window.__tablas;
+  const lista = (c) => Object.entries(t[c]).map(([id, d]) => ({ id, ...d }));
+  const r = window.EVE_ANTICIPOS.tablaTicketsRecibo({ id: 'r1712', ...t.recibos_pago.r1712 }, { proveedores: lista('proveedores'), pagos: lista('pagos'), cuentas: lista('cuentas_por_pagar') });
+  return { ajustes: r.ajustes.map((a) => a.texto), suma: r.suma, pagoTickets: r.pagoTickets, cuadra: r.cuadra };
+});
+
+caso('Ajustar ticket propaga precioPorKg y total a Pagos sin tocar pagado; Total Pagado no cambia', async (browser) => {
+  const page = await pagina(browser, escenarioNoyola());
+  const totalPagado = (t) => Object.values(t.pagos).filter((p) => !p.revertido).reduce((s, p) => s + p.pagado, 0);
+  const antes = totalPagado(await tablas(page));
+  const r = await ajustar(page, 'c1834', { kg: 1210, material: 'P.E.', precioKg: 8.5, motivo: 'Precio acordado del P.E.' });
+  igual(r.ok, true, `ajuste ${r.error || ''}`);
+  const t = await tablas(page);
+  const p = t.pagos['p-1834'];
+  igual([p.precioPorKg, p.total, p.pagado, p.kg, p.material], [8.5, 10285, 9438, 1210, 'P.E.'], 'pagos del 1834: precio y total nuevos, pagado intacto');
+  igual(totalPagado(t), antes, 'Total Pagado sin cambio');
+  igual(await page.evaluate(() => window.EVE.registrosPagos.find((x) => x.id === 'p-1834').precioPorKg), 8.5, 'memoria de Pagos');
+  igual(Object.values(t.historial_cambios)[0].valorNuevo.pagosActualizados, ['p-1834'], 'historial con el pago actualizado');
+  igual(page.errores, [], 'errores de JS');
+  await page.close();
+});
+
+caso('Compras > Pagos: el 1834 reparado muestra «+ $847.00 anticipo» junto al pagado y el Total Pagado no lo suma', async (browser) => {
+  const esc = escenarioReparado();
+  Object.assign(esc.pagos.find((x) => x.id === 'p-1834'), { precioPorKg: 8.5, total: 10285 });
+  const page = await pagina(browser, esc);
+  igual(await page.evaluate(() => window.EVE_AJUSTAR_TICKET.parteAnticipoDelPago(window.EVE.registrosPagos.find((x) => x.id === 'p-1834'))), 847, 'parte de anticipo');
+  igual(await page.evaluate(() => window.EVE.registrosPagos.filter((x) => x.ticket === '1861').map((x) => window.EVE_AJUSTAR_TICKET.parteAnticipoDelPago(x))), [0], 'otro ticket sin parte de anticipo');
+  await page.evaluate(() => window.EVE_MODULES.pagos.render(document.getElementById('main-content')));
+  await page.waitForTimeout(100);
+  const tabTodos = page.locator('button', { hasText: /^Todos$/ }).first();
+  if (await tabTodos.count()) { await tabTodos.click(); await page.waitForTimeout(100); }
+  const textos = await page.$$eval('#pagos-tabla .pagos-parte-anticipo', (n) => n.map((x) => x.textContent));
+  igual(textos, ['+ $847.00 anticipo'], 'texto junto al pagado');
+  igual(page.errores, [], 'errores de JS');
+  await page.close();
+});
+
+caso('Recibo del 17/12 (NOYOLA reparado): la tabla conserva 9,438 del 1834 y agrega «Ajuste ticket 1834 (P.E. a 8.50): +847.00, tomado del anticipo»; suma = Pago tickets', async (browser) => {
+  const page = await pagina(browser, escenarioReparado());
+  const tr = await tablaRecibo(page);
+  igual(tr, { ajustes: ['Ajuste ticket 1834 (P.E. a 8.50): +847.00, tomado del anticipo'], suma: 28465, pagoTickets: 28465, cuadra: true }, 'tabla del recibo');
+  const pdf = await pdfDelRecibo(page, 'r1712');
+  igual(pdf.cuerpo.map((f) => [f[0], f.length === 4 ? f[1] : f[4]]), [['1834', '$9,438.00'], ['1861', '$6,960.00'], ['1867', '$5,220.00'], ['1876', '$6,000.00'],
+    ['Ajuste ticket 1834 (P.E. a 8.50): +847.00, tomado del anticipo', '$847.00'], ['Suma de la tabla', '$28,465.00']], 'tabla del PDF');
+  afirmar(pdf.textos.includes('$28,465.00') && pdf.textos.includes('$11,535.00'), 'encabezado: Pago tickets 28,465 y Quedó de anticipo 11,535');
+  afirmar(!pdf.textos.some((x) => x.startsWith('Aviso')), 'sin aviso cuando cuadra');
+  igual((await estado(page)).saldoFinal, -11535, 'NOS DEBES 11,535');
+  igual(page.errores, [], 'errores de JS');
+  await page.close();
+});
+
+caso('Recibo que no cuadra: el PDF muestra el aviso con la diferencia en vez de ocultarla', async (browser) => {
+  const esc = escenarioReparado();
+  esc.recibos_pago[0].tickets[0].monto = 9000;
+  const page = await pagina(browser, esc);
+  const tr = await tablaRecibo(page);
+  igual([tr.cuadra, tr.suma, tr.pagoTickets], [false, 28027, 28465], 'no cuadra');
+  const pdf = await pdfDelRecibo(page, 'r1712');
+  afirmar(pdf.textos.some((x) => x.startsWith('Aviso: la tabla de tickets suma $28,027.00 y Pago tickets es $28,465.00')), `aviso: ${pdf.textos.filter((x) => x.startsWith('Aviso'))}`);
+  await page.close();
+});
+
+caso('Bajar precio: Pagos con precio y total nuevos; el recibo agrega «Ajuste ticket 1861 (P.E. a 4.80): −1,200.00, regresado al anticipo» y cuadra', async (browser) => {
+  const page = await pagina(browser, escenarioNoyola());
+  const r = await ajustar(page, 'c1861', { kg: 1200, material: 'P.E.', precioKg: 4.8, motivo: 'Material húmedo' });
+  igual(r.ok, true, `ajuste ${r.error || ''}`);
+  const t = await tablas(page);
+  igual([t.pagos['p-1861'].precioPorKg, t.pagos['p-1861'].total, t.pagos['p-1861'].pagado], [4.8, 5760, 6960], 'pagos del 1861');
+  const mov = t.proveedores.NOYOLA.saldoAFavor[1];
+  igual([mov.material, mov.precioKg], ['P.E.', 4.8], 'el movimiento guarda material y precio');
+  igual(await tablaRecibo(page), { ajustes: ['Ajuste ticket 1861 (P.E. a 4.80): −1,200.00, regresado al anticipo'], suma: 26418, pagoTickets: 26418, cuadra: true }, 'tabla del recibo');
+  const pdf = await pdfDelRecibo(page, 'r1712');
+  igual(pdf.cuerpo[4][1], '-$1,200.00', 'monto negativo en el PDF (renglón con colSpan)');
+  igual(page.errores, [], 'errores de JS');
+  await page.close();
+});
+
+// Lista de CxP de NOYOLA con el 1861 parcial (con abonos) y el 1900 sin abonos.
+function escenarioBotones() {
+  const esc = escenarioNoyola();
+  const c1861 = esc.cuentas_por_pagar.find((c) => c.id === 'c1861');
+  Object.assign(c1861, { kg: 1500, total: 8700, saldo: 1740, estado: 'parcial' });
+  esc.destaraje.find((b) => b.id === 'b1861').kg = 1500;
+  esc.cuentas_por_pagar.push(cuenta('c1900', '1900', 100, 5, []));
+  esc.destaraje.push(bascula('b1900', '1900', 100));
+  return esc;
+}
+const abrirCxP = async (page) => {
+  await page.evaluate(() => window.EVE_MODULES.cxp.render(document.getElementById('main-content')));
+  const tarjeta = page.locator('.card', { has: page.locator('h3, h4, strong', { hasText: /^NOYOLA$/ }) }).first();
+  await tarjeta.locator('button', { hasText: 'Ver Detalle' }).click();
+  await page.waitForSelector('#cxp-tabla-cuentas-NOYOLA');
+};
+const botonDeFila = (page, ticket, texto) => page.locator('#cxp-tabla-cuentas-NOYOLA tr', { hasText: ticket }).first().locator('button', { hasText: texto });
+
+caso('Botones viejos con abonos: Editar kg / Editar material / Ajustar precio no escriben; Admin abre Ajustar ticket, no Admin ve el aviso; funciones con candado', async (browser) => {
+  for (const [permisos, esAdmin] of [[ADMIN, true], [NO_ADMIN, false]]) {
+    const page = await pagina(browser, escenarioBotones(), permisos);
+    await page.evaluate(() => { window.prompt = () => { window.__prompts = (window.__prompts || 0) + 1; return null; }; });
+    await abrirCxP(page);
+    const antes = await tablas(page);
+    const textos = esAdmin ? ['Editar kg', 'Editar material'] : ['Editar kg', 'Editar material', 'Ajustar precio'];
+    for (const texto of textos) {
+      const boton = botonDeFila(page, '1861', texto);
+      igual(await boton.count(), 1, `botón ${texto} en el 1861`);
+      igual(await boton.isDisabled(), false, `${texto} activo (abre o avisa)`);
+      await page.evaluate(() => { window.__mensajes = []; const o = document.getElementById('aj-tk-overlay'); if (o) o.remove(); });
+      await boton.click();
+      await page.waitForTimeout(50);
+      if (esAdmin) igual(await page.$$eval('#aj-tk-overlay', (n) => n.length), 1, `${texto} abre Ajustar ticket`);
+      else igual(await page.evaluate(() => window.__mensajes), ['Este ticket ya tiene pagos; solo un Admin puede ajustarlo con Ajustar ticket.'], `${texto} avisa`);
+    }
+    igual(await page.evaluate(() => window.__prompts || 0), 0, 'no se pidió ningún dato de la edición vieja');
+    // Candado en las funciones, no solo en la interfaz.
+    const errores = await page.evaluate(async () => {
+      const r = (p) => p.then(() => 'sin error', (e) => e.message);
+      return [
+        await r(window.EVE_CXP.ajustarPrecioCxP('c1861', 6.5, 'x', 'Neto')),
+        await r(window.EVE_CXP.editarMaterialCxP('c1861', 'PEAD SOPLO', 'x', 'Neto')),
+        await r(window.EVE_CXP.corregirKgCxP('c1861', 1400, 'x', 'Neto'))
+      ];
+    });
+    igual(errores, Array(3).fill('Este ticket ya tiene pagos; solo un Admin puede ajustarlo con Ajustar ticket.'), 'las funciones rechazan');
+    igual(await tablas(page), antes, 'la base no cambió');
+    igual(page.errores, [], 'errores de JS');
+    await page.close();
+  }
+});
+
+caso('Sin abonos todo sigue igual: Editar material y Ajustar precio del 1900 escriben con la edición normal', async (browser) => {
+  const page = await pagina(browser, escenarioBotones());
+  await page.evaluate(() => { window.obtenerPrecioVigente = () => ({ precio: 6, precioBase: 6 }); });
+  await abrirCxP(page);
+  await page.evaluate(() => { const r = ['6.4', 'Precio acordado']; window.prompt = () => r.shift(); });
+  await botonDeFila(page, '1900', 'Ajustar precio').click();
+  await page.waitForTimeout(100);
+  let c = (await tablas(page)).cuentas_por_pagar.c1900;
+  igual([c.precioNegociado, c.total], [6.4, 650], 'precio ajustado con la edición normal');
+  await abrirCxP(page);
+  await page.evaluate(() => { const r = ['PEAD SOPLO', 'Era PEAD']; window.prompt = () => r.shift(); });
+  await botonDeFila(page, '1900', 'Editar material').click();
+  await page.waitForTimeout(100);
+  c = (await tablas(page)).cuentas_por_pagar.c1900;
+  igual(c.material, 'PEAD SOPLO', 'material cambiado con la edición normal');
+  igual(await page.$$eval('#aj-tk-overlay', (n) => n.length), 0, 'no se abrió Ajustar ticket');
+  igual(page.errores, [], 'errores de JS');
+  await page.close();
+});
+
+caso('Compras > Pagos «Editar»: cambiar precio de un ticket con abonos no guarda (Admin → Ajustar ticket; no Admin → aviso); cambiar solo la fecha sí', async (browser) => {
+  for (const [permisos, esAdmin] of [[ADMIN, true], [NO_ADMIN, false]]) {
+    const page = await pagina(browser, escenarioNoyola(), permisos);
+    const cuenta = await page.evaluate(() => {
+      const reg = window.EVE.registrosPagos.find((x) => x.id === 'p-1834');
+      const c = window.EVE_AJUSTAR_TICKET.cuentaQueBloqueaEdicion(reg, { ...reg, precioPorKg: 8.5 });
+      const sinCambio = window.EVE_AJUSTAR_TICKET.cuentaQueBloqueaEdicion(reg, { ...reg, fecha: '2026-12-18' });
+      return [c && c.id, sinCambio];
+    });
+    igual(cuenta, ['c1834', null], 'bloquea solo si cambia kg, material o precio');
+    await page.evaluate(() => window.EVE_MODULES.pagos.render(document.getElementById('main-content')));
+    await page.waitForTimeout(100);
+    const tabTodos = page.locator('button', { hasText: /^Todos$/ }).first();
+    if (await tabTodos.count()) { await tabTodos.click(); await page.waitForTimeout(100); }
+    const antes = await tablas(page);
+    await page.locator('#pagos-tabla tr', { hasText: '1834' }).first().locator('button', { hasText: /^Editar$/ }).click();
+    await page.fill('#pge-precio', '8.5');
+    await page.fill('#pge-motivo', 'precio');
+    await page.fill('#pge-nota', 'Ticket liquidado en CxP');
+    await page.evaluate(() => { window.__mensajes = []; document.getElementById('pge-precio').form.requestSubmit(); });
+    await page.waitForTimeout(100);
+    igual(await tablas(page), antes, 'la base no cambió');
+    if (esAdmin) igual(await page.$$eval('#aj-tk-overlay', (n) => n.length), 1, 'abre Ajustar ticket');
+    else igual(await page.evaluate(() => window.__mensajes), ['Este ticket ya tiene pagos; solo un Admin puede ajustarlo con Ajustar ticket.'], 'aviso');
+    igual(page.errores, [], 'errores de JS');
+    await page.close();
+  }
+});
+
 (async () => {
   let fallos = 0;
   const browser = await chromium.launch();

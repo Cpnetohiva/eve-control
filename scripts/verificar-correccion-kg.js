@@ -173,7 +173,7 @@ caso('Regla común: con abonos activos bloquea con "Revierte los abonos de la Cx
   const abono = { monto: 100, abonoId: 'a1', referencia: 'Efectivo' };
   const w = simple(cuenta1160({ pagado: 100, saldo: 8870, estado: 'parcial', abonos: [abono] }), bascula1160());
   await rechaza(w.EVE_CXP.prepararCorreccionKgDesdeBascula(bascula1160({ id: 'bas1' }), 1350), 'Revierte los abonos de la CxP primero', 'Báscula');
-  await rechaza(w.EVE_CXP.corregirKgCxP('cxp1', 1350, 'peso', 'Admin'), 'Revierte los abonos de la CxP primero', 'CxP');
+  await rechaza(w.EVE_CXP.corregirKgCxP('cxp1', 1350, 'peso', 'Admin'), 'Este ticket ya tiene pagos; solo un Admin puede ajustarlo con Ajustar ticket.', 'CxP');
   igual(w.db.almacen.cuentas_por_pagar.cxp1.kg, 1380, 'la CxP no cambió');
 });
 
@@ -184,13 +184,13 @@ caso('Saldo a favor aplicado (se guarda como abono) también bloquea', async () 
   const aplicada = w.EVE_CXP.aplicarSaldoAFavor(proveedor, cuenta1160());
   igual([aplicada.aplicado, aplicada.docCxP.pagado, aplicada.docCxP.abonos.length], [500, 500, 1], 'aplicarSaldoAFavor guarda un abono');
   const w2 = simple(aplicada.docCxP, bascula1160());
-  await rechaza(w2.EVE_CXP.corregirKgCxP('cxp1', 1350, 'peso', 'Admin'), 'Revierte los abonos de la CxP primero', 'saldo a favor');
+  await rechaza(w2.EVE_CXP.corregirKgCxP('cxp1', 1350, 'peso', 'Admin'), 'Este ticket ya tiene pagos; solo un Admin puede ajustarlo con Ajustar ticket.', 'saldo a favor');
 });
 
 caso('Concurrencia: un abono registrado desde otra sesión (solo en Firestore) bloquea y refresca la memoria', async () => {
   const w = simple(cuenta1160({ pagado: 50, saldo: 8920, estado: 'parcial', abonos: [{ monto: 50, abonoId: 'a1' }] }), bascula1160());
   w.EVE.cuentasPorPagar[0] = { id: 'cxp1', ...cuenta1160() }; // memoria desactualizada: sin abonos
-  await rechaza(w.EVE_CXP.corregirKgCxP('cxp1', 1350, 'peso', 'Admin'), 'abonos', 'concurrencia');
+  await rechaza(w.EVE_CXP.corregirKgCxP('cxp1', 1350, 'peso', 'Admin'), 'ya tiene pagos', 'concurrencia');
   igual(w.EVE.cuentasPorPagar[0].pagado, 50, 'memoria refrescada con el dato fresco');
   igual(w.db.almacen.cuentas_por_pagar.cxp1.kg, 1380, 'sin escritura');
 });

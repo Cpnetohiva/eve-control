@@ -413,7 +413,7 @@ caso('l) edición de material desde CxP: actualiza también Báscula, en el mism
 
 caso('l) edición desde CxP con pagos mantiene el bloqueo; sin Báscula o ambigua bloquea con el mensaje de ambiguo', async () => {
   const conPago = simple(cuenta({ pagado: 100, saldo: 6400, abonos: [{ monto: 100 }] }), bascula());
-  await rechaza(conPago.EVE_CXP.editarMaterialCxP('cxp1', 'BIDON', 'x', 'Admin'), 'recibió un pago', 'con abonos (lectura fresca de la cuenta)');
+  await rechaza(conPago.EVE_CXP.editarMaterialCxP('cxp1', 'BIDON', 'x', 'Admin'), 'ya tiene pagos; solo un Admin', 'con abonos (lectura fresca de la cuenta)');
   sinEscrituras(conPago, 'con pagos');
   const sinBascula = simple(cuenta(), null);
   await rechaza(sinBascula.EVE_CXP.editarMaterialCxP('cxp1', 'BIDON', 'x', 'Admin'), MSG_AMBIGUO, 'sin Báscula');

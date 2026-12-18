@@ -9,7 +9,8 @@
 //    como movimiento tipo 'ajuste-ticket' con el grupoPagoId del pago recortado. El motor EVE_ANTICIPOS lo cuenta dentro de su recibo
 //    (Pago tickets − excedente, Quedó de anticipo + excedente), así el Estado de cuenta sencillo sigue cuadrando con CxP.
 //  - Bitácora en el propio documento: historialAjustes[] { fecha, uid, nombre, antes, despues, motivo }. Además historial_cambios.
-//  - kg y material también viven en Báscula (destaraje) y como copia en los pagos del ticket: se actualizan en la misma transacción.
+//  - kg y material también viven en Báscula (destaraje). Los pagos del ticket guardan copia de kg, material, precioPorKg y total (el
+//    total del ticket, no lo pagado): se actualizan en la misma transacción. pagos.pagado (efectivo real: Total Pagado y Flujo) nunca cambia.
 (function () {
 
 const cent = (n) => Math.round((Number(n) || 0) * 100);
@@ -131,6 +132,8 @@ function planificarAjusteTicket(datos) {
     grupoPagoId: rc.grupoPagoId,
     tipo: 'ajuste-ticket',
     ticket: String(cuenta.ticket),
+    material,
+    precioKg: r2(precioKg),
     abonoId: rc.abonoId,
     registradoPor: usuario.nombre
   }));
@@ -214,7 +217,8 @@ async function ajustarTicket(cuentaId, entrada) {
   const cambiaKg = Math.abs(Number(e.kg) - (Number(enMemoria.kg) || 0)) > 0.0001;
   // Báscula: kg y material del ticket viven también en destaraje. Sin registro claro (o sin permiso en Báscula) no se ajusta.
   const filaBascula = cambiaMaterial || cambiaKg ? await window.EVE_CXP.localizarBasculaDeCxP(enMemoria) : null;
-  const pagosCopia = (cambiaMaterial || cambiaKg) && window.puedeEscribir('pagos') ? pagosDelTicket(enMemoria) : [];
+  // Copia del ticket en Compras > Pagos: kg, material, precioPorKg y total. Sin permiso de Pagos no se tocan (la cuenta sí se ajusta).
+  const pagosCopia = window.puedeEscribir('pagos') ? pagosDelTicket(enMemoria) : [];
   const precioLista = cambiaMaterial && typeof window.obtenerPrecioVigente === 'function'
     ? window.obtenerPrecioVigente(materialNuevo, enMemoria.fechaTicket, enMemoria.proveedor) : null;
   const registroProveedor = (eve.proveedores || []).find((p) => p.nombre === enMemoria.proveedor);
@@ -256,12 +260,14 @@ async function ajustarTicket(cuentaId, entrada) {
       else tx.set(refProveedor, { nombre: cuenta.proveedor, saldoAFavor: p.movimientosDespues, ultimaActualizacion: fechaAjuste });
     }
     if (refBascula && Object.keys(cambiosBascula).length) tx.update(refBascula, cambiosBascula);
-    const cambiosPagos = {};
-    if (p.cambiaKg) cambiosPagos.kg = p.despues.kg;
-    if (p.cambiaMaterial) cambiosPagos.material = p.despues.material;
+    // Nunca pagado: es el efectivo que salió.
+    const cambiosPagos = { kg: p.despues.kg, material: p.despues.material, precioPorKg: p.despues.precio, total: p.despues.total };
     const pagosActualizados = [];
     docsPagos.forEach((dp, i) => {
-      if (!dp.exists || dp.data().revertido || !Object.keys(cambiosPagos).length) return;
+      if (!dp.exists || dp.data().revertido) return;
+      const actual = dp.data();
+      const difiere = Object.keys(cambiosPagos).some((k) => (typeof cambiosPagos[k] === 'number' ? cent(actual[k]) !== cent(cambiosPagos[k]) : String(actual[k] || '') !== cambiosPagos[k]));
+      if (!difiere) return;
       tx.update(refsPagos[i], cambiosPagos);
       pagosActualizados.push(refsPagos[i].id);
     });
@@ -471,6 +477,48 @@ function crearBoton(cuenta, opciones) {
   return boton;
 }
 
-window.EVE_AJUSTAR_TICKET = { planificarAjusteTicket, ajustarTicket, abrir, crearBoton, tienePagosAplicados, pagosDelTicket };
+// CxP de un registro de Compras > Pagos (ticket + proveedor; por material si hay más de una). null si no hay una sola clara.
+function cuentaDeRegistroPago(registro) {
+  if (!registro || !registro.ticket) return null;
+  const prov = (p) => (window.normalizarProveedor ? window.normalizarProveedor(p) : String(p || '').trim().toUpperCase());
+  const mat = (m) => (window.normalizarMaterial ? window.normalizarMaterial(m) : String(m || '').trim().toUpperCase());
+  const delTicket = ((window.EVE && window.EVE.cuentasPorPagar) || []).filter((c) => String(c.ticket) === String(registro.ticket)
+    && prov(c.proveedor) === prov(registro.proveedor));
+  return (delTicket.length === 1 ? delTicket[0] : delTicket.find((c) => mat(c.material) === mat(registro.material))) || null;
+}
+
+// Parte de un ticket que se cubrió con anticipo dentro del mismo pago (grupoPagoId): movimientos 'ajuste-ticket' negativos vigentes del
+// ticket en ese grupo (el ticket subió de precio y la diferencia se tomó del anticipo). Solo informativa: no se suma al Total Pagado.
+function parteAnticipoDelPago(registro) {
+  if (!registro || !registro.grupoPagoId || !registro.ticket || registro.origen === 'anticipo') return 0;
+  const prov = (p) => (window.normalizarProveedor ? window.normalizarProveedor(p) : String(p || '').trim().toUpperCase());
+  const proveedor = ((window.EVE && window.EVE.proveedores) || []).find((p) => prov(p.nombre) === prov(registro.proveedor));
+  const totalC = ((proveedor && proveedor.saldoAFavor) || []).filter((m) => m && !m.revertido && m.tipo === 'ajuste-ticket'
+    && m.grupoPagoId === registro.grupoPagoId && String(m.ticket) === String(registro.ticket) && cent(m.monto) < 0)
+    .reduce((s, m) => s - cent(m.monto), 0);
+  return pesos(totalC);
+}
+
+// Edición directa (Compras > Pagos «Editar») que cambia kg, material o precio de un ticket cuya CxP tiene abonos vigentes: no se guarda.
+// Devuelve la cuenta que lo bloquea (o null si se puede editar normal).
+function cuentaQueBloqueaEdicion(anterior, datos) {
+  const cuenta = cuentaDeRegistroPago(anterior);
+  if (!cuenta || esSaldoInicial(cuenta) || !tienePagosAplicados(cuenta)) return null;
+  const mat = (m) => (window.normalizarMaterial ? window.normalizarMaterial(m) : String(m || '').trim().toUpperCase());
+  const cambia = cent(datos.kg) !== cent(anterior.kg) || mat(datos.material) !== mat(anterior.material) || cent(datos.precioPorKg) !== cent(anterior.precioPorKg);
+  return cambia ? cuenta : null;
+}
+
+const MENSAJE_TICKET_CON_PAGOS = 'Este ticket ya tiene pagos; solo un Admin puede ajustarlo con Ajustar ticket.';
+
+function abrirOAvisar(cuenta, opciones) {
+  if (esAdmin()) abrir(cuenta.id, opciones);
+  else window.showError(MENSAJE_TICKET_CON_PAGOS);
+}
+
+window.EVE_AJUSTAR_TICKET = {
+  planificarAjusteTicket, ajustarTicket, abrir, crearBoton, tienePagosAplicados, pagosDelTicket,
+  cuentaDeRegistroPago, parteAnticipoDelPago, cuentaQueBloqueaEdicion, abrirOAvisar, MENSAJE_TICKET_CON_PAGOS
+};
 
 })();
