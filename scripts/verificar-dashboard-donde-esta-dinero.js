@@ -8,6 +8,9 @@
 //     documento de proveedor duplicado), como los lee el dashboard.
 // Comprueba que el bloque principal, la comprobación con Flujo y los anticipos vivos son idénticos en varios periodos, que el dashboard
 // incluye el motor (no lo copia), lee recibos_pago y pinta la sección.
+// Rutas: el dashboard carga los archivos de EVE Control con un cargador en el <head> (document.write, síncrono). En local (file:) usa
+// ../eve-control-v2/js/; publicado (https), https://cpnetohiva.github.io/eve-control/js/. Un caso abre el <head> real con los dos
+// protocolos (file: con un HTML temporal junto al dashboard; https con las peticiones interceptadas y servidas desde js/ local).
 //
 // Uso: node scripts/verificar-dashboard-donde-esta-dinero.js [ruta/index.html]   (código de salida 1 si algo falla)
 
@@ -27,6 +30,17 @@ const igual = (real, esperado, m) => afirmar(JSON.stringify(real) === JSON.strin
 
 if (!fs.existsSync(HTML_RUTA)) { console.error(`No existe ${HTML_RUTA}`); process.exit(1); }
 const html = fs.readFileSync(HTML_RUTA, 'utf8');
+
+const BASE_LOCAL = '../eve-control-v2/js/';
+const BASE_PUBLICADA = 'https://cpnetohiva.github.io/eve-control/js/';
+// El cargador del <head>: su <script> completo y la lista de archivos en el orden en que los carga.
+function cargadorDashboard() {
+  const m = html.match(/<script>\s*window\.EVE_JS_BASE=[\s\S]*?<\/script>/);
+  if (!m) throw new Error('No se encontró el cargador window.EVE_JS_BASE en el <head> del dashboard');
+  const lista = m[0].match(/\[((?:'[^']+',?)+)\]\.forEach/);
+  if (!lista) throw new Error('No se encontró la lista de archivos del cargador');
+  return { script: m[0], archivos: lista[1].split(',').map((x) => x.replace(/'/g, '')) };
+}
 
 function lineaQueEmpieza(prefijo) {
   const linea = html.split('\n').find((l) => l.startsWith(prefijo));
@@ -89,10 +103,10 @@ async function paginaDashboard(browser, datos) {
   await page.evaluate(() => {
     window.firebase = { apps: [], initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; } };
   });
-  // Los <script> en línea del encabezado del dashboard (p. ej. el que crea window.EVE_MODULES antes de flujo.js).
-  for (const m of html.slice(0, html.indexOf('</head>')).matchAll(/<script>([^<]*)<\/script>/g)) await page.addScriptTag({ content: m[1] });
-  // Las dos rutas de <script src> del dashboard, resueltas desde su carpeta.
-  const rutas = Array.from(html.matchAll(/<script src="(\.\.\/eve-control-v2\/js\/[^"]+)"><\/script>/g)).map((m) => path.resolve(path.dirname(HTML_RUTA), m[1]));
+  // Lo mismo que hace el cargador del <head> en local (file:): window.EVE_MODULES y los archivos de ../eve-control-v2/js/, en su orden.
+  // (document.write no sirve después de cargar la página; el cargador real se prueba aparte con los dos protocolos.)
+  await page.evaluate((base) => { window.EVE_JS_BASE = base; window.EVE_MODULES = window.EVE_MODULES || {}; }, BASE_LOCAL);
+  const rutas = cargadorDashboard().archivos.map((a) => path.resolve(path.dirname(HTML_RUTA), BASE_LOCAL, a));
   for (const ruta of rutas) await page.addScriptTag({ path: ruta });
   const ayudantes = ['const num = ', 'const fmt$2 = ', 'const esc = ', 'const $ = '].map(lineaQueEmpieza).join('\n');
   await page.addScriptTag({ content: `${ayudantes}\nconst HOY = ${JSON.stringify(HOY)};\nlet DB = null;\n${bloqueDondeDinero()}\nwindow.__dash = { dedCalcular, dedV2, rDondeDinero, fijarDB: (d) => { DB = d; }, filtros: (f) => { DED_FILTROS = f; } };` });
@@ -119,13 +133,73 @@ const resumen = (r) => ({
 });
 
 caso('el dashboard incluye el motor y config.js de EVE Control (no los copia) y lee recibos_pago', async () => {
-  const rutas = Array.from(html.matchAll(/<script src="(\.\.\/eve-control-v2\/js\/[^"]+)"><\/script>/g)).map((m) => m[1]);
-  igual(rutas, ['../eve-control-v2/js/config.js', '../eve-control-v2/js/anticipos-proveedor.js', '../eve-control-v2/js/utils.js', '../eve-control-v2/js/cobros-agrupados.js', '../eve-control-v2/js/flujo.js'], 'scripts incluidos');
-  rutas.forEach((r) => afirmar(fs.existsSync(path.resolve(path.dirname(HTML_RUTA), r)), `existe ${r}`));
+  const { script, archivos } = cargadorDashboard();
+  igual(archivos, ['config.js', 'anticipos-proveedor.js', 'utils.js', 'cobros-agrupados.js', 'flujo.js'], 'archivos del cargador, en orden');
+  afirmar(script.includes(`location.protocol==='file:'?'${BASE_LOCAL}':'${BASE_PUBLICADA}'`), 'base: file: → ../eve-control-v2/js/; otro → GitHub Pages');
+  afirmar(/window\.EVE_MODULES=window\.EVE_MODULES\|\|\{\}/.test(script) && script.indexOf('EVE_MODULES') < script.indexOf('document.write'), 'stub EVE_MODULES antes de cargar utils.js y flujo.js');
+  afirmar(html.indexOf(script) < html.indexOf('</head>'), 'el cargador va en el <head>, antes del script principal');
+  afirmar(!/<script src="\.\.\/eve-control-v2\//.test(html), 'ya no quedan <script src> con la ruta relativa fija');
+  afirmar(!html.includes("(../eve-control-v2/js/anticipos-proveedor.js)") && !html.includes("(../eve-control-v2/js/flujo.js)"), 'los avisos no muestran la ruta vieja fija');
+  archivos.forEach((a) => afirmar(fs.existsSync(path.resolve(path.dirname(HTML_RUTA), BASE_LOCAL, a)), `existe ${BASE_LOCAL}${a}`));
   afirmar(!/function (calcularAnticiposProveedor|dondeEstaElDinero|estadoCuentaProveedor|anticipoMasAntiguoSinSurtir)\b/.test(html), 'el dashboard no copia funciones del motor');
   afirmar(/recibos:'recibos_pago'/.test(html), 'COLS incluye recibos_pago');
   afirmar(html.includes('<button data-p="dinero">') && html.includes('<section class="panel" id="p-dinero"></section>'), 'pestaña y panel');
   afirmar(/try\{ rDondeDinero\(\); \}catch/.test(html), 'renderAll pinta la sección');
+});
+
+// HTML mínimo con el cargador real del <head> y, después, un script que hace las veces del principal: anota qué quedó definido.
+function htmlCargador() {
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8">
+<script>window.firebase = { apps: [], initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; } };</script>
+${cargadorDashboard().script}
+<script>window.__listo = { base: window.EVE_JS_BASE, anticipos: typeof (window.EVE_ANTICIPOS || {}).calcularDondeEstaElDinero,
+  flujo: typeof (window.EVE_FLUJO || {}).calcularAcumuladoAlCierre, cobros: typeof window.EVE_COBROS_AGRUPADOS, alias: typeof window.unificarProveedorEnRegistros };</script>
+</head><body></body></html>`;
+}
+const ESPERADO_CARGA = { anticipos: 'function', flujo: 'function', cobros: 'object', alias: 'function' };
+
+caso('cargador del <head>: con file: carga ../eve-control-v2/js/ y con https carga GitHub Pages; EVE_ANTICIPOS y EVE_FLUJO listos antes del script principal', async (browser) => {
+  // file: — HTML temporal en la carpeta del dashboard, para que ../eve-control-v2/js/ resuelva igual que index.html.
+  const temporal = path.join(path.dirname(HTML_RUTA), `.prueba-cargador-${process.pid}.html`);
+  fs.writeFileSync(temporal, htmlCargador());
+  try {
+    const page = await browser.newPage();
+    const errores = [];
+    page.on('pageerror', (e) => errores.push(e.message));
+    const pedidas = [];
+    page.on('request', (r) => pedidas.push(r.url()));
+    await page.goto(`file:///${temporal.replace(/\\/g, '/')}`);
+    const r = await page.evaluate(() => window.__listo);
+    igual({ ...r, base: undefined }, { ...ESPERADO_CARGA, base: undefined }, 'file: motores definidos');
+    igual(r.base, BASE_LOCAL, 'file: base local');
+    const js = pedidas.filter((u) => u.endsWith('.js')).map((u) => u.split('/').slice(-3).join('/'));
+    igual(js, ['eve-control-v2/js/config.js', 'eve-control-v2/js/anticipos-proveedor.js', 'eve-control-v2/js/utils.js', 'eve-control-v2/js/cobros-agrupados.js', 'eve-control-v2/js/flujo.js'], 'file: archivos y orden');
+    igual(errores, [], 'file: errores de JS');
+    await page.close();
+  } finally {
+    fs.unlinkSync(temporal);
+  }
+  // https — la página y los archivos de EVE Control se sirven desde aquí (js/ local), sin red; se registra cada URL pedida.
+  const page = await browser.newPage();
+  const errores = [];
+  page.on('pageerror', (e) => errores.push(e.message));
+  const servidas = [];
+  await page.route('**/*', (route) => {
+    const url = route.request().url();
+    if (url === 'https://cpnetohiva.github.io/dashboard-ejecutivo/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: htmlCargador() });
+    if (url.startsWith(BASE_PUBLICADA)) {
+      servidas.push(url.slice(BASE_PUBLICADA.length));
+      return route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: fs.readFileSync(path.join(RAIZ, 'js', url.slice(BASE_PUBLICADA.length)), 'utf8') });
+    }
+    return route.abort();
+  });
+  await page.goto('https://cpnetohiva.github.io/dashboard-ejecutivo/');
+  const r = await page.evaluate(() => window.__listo);
+  igual({ ...r, base: undefined }, { ...ESPERADO_CARGA, base: undefined }, 'https: motores definidos');
+  igual(r.base, BASE_PUBLICADA, 'https: base de GitHub Pages');
+  igual(servidas, ['config.js', 'anticipos-proveedor.js', 'utils.js', 'cobros-agrupados.js', 'flujo.js'], 'https: archivos y orden');
+  igual(errores, [], 'https: errores de JS');
+  await page.close();
 });
 
 caso('cifras idénticas a EVE Control en todos los periodos (con alias y documento de proveedor duplicado)', async (browser) => {
