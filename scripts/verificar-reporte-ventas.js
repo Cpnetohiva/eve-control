@@ -53,6 +53,7 @@ const ctx = {
     formatearFecha: (f) => f.split('-').reverse().join('/'),
     formatearMoneda: (n) => Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }),
     formatearMonedaPrecio: (n) => '$' + Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 4 }),
+    redondearPrecio: (n) => Math.round(Number((Number(n) * 10000).toPrecision(15))) / 10000,
     formatearKg: (v, m) => `${fmtNum(v)} ${PZ.includes(m) ? 'PZ' : 'KG'}`,
     obtenerFechaMexico: () => '2026-10-20'
   }
@@ -80,7 +81,7 @@ afirmar(r.totalPz === 2500 + 1, 'TOTAL PZ separado de KG');
 afirmar(JSON.stringify(r.porProducto.map((p) => p.producto)) === JSON.stringify(['ETIQUETA', 'HDPE', 'PET', 'PP', 'SCRAP', 'TAPA']), 'resumen por producto en orden alfabético');
 afirmar(JSON.stringify(r.porCliente.map((c) => c.cliente)) === JSON.stringify(['ACME', 'BETA', 'GAMA']), 'resumen por cliente en orden alfabético');
 const pet = r.porProducto.find((p) => p.producto === 'PET');
-afirmar(pet.cantidad === 35000 && centavos(pet.total) === centavos(440200) && pet.precioPromedio === Math.round(440200 / 35000 * 100) / 100, 'PET: precio promedio ponderado = total / cantidad');
+afirmar(pet.cantidad === 35000 && centavos(pet.total) === centavos(440200) && pet.precioPromedio === 12.5771, 'PET: precio promedio ponderado = total / cantidad, a 4 decimales (440200 / 35000 = 12.5771)');
 afirmar(r.porCliente.find((c) => c.cliente === 'ACME').numFolios === 3 && r.porCliente.find((c) => c.cliente === 'BETA').numFolios === 3, 'núm. de folios por cliente');
 const gama = r.porCliente.find((c) => c.cliente === 'GAMA');
 afirmar(gama.kg === 22000 && gama.pz === 2500, 'cantidad del cliente por unidad (KG y PZ separados)');

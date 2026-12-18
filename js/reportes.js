@@ -3003,7 +3003,7 @@ function construirReporteVentas(ventas) {
     totalKg,
     totalPz,
     porProducto: Array.from(porProducto.values())
-      .map((p) => ({ ...p, total: redondearCentavosVentas(p.total), precioPromedio: p.cantidad ? redondearCentavosVentas(p.total / p.cantidad) : 0 }))
+      .map((p) => ({ ...p, total: redondearCentavosVentas(p.total), precioPromedio: p.cantidad ? window.redondearPrecio(p.total / p.cantidad) : 0 }))
       .sort((a, b) => compararAlfabeticoVentas(a.producto, b.producto)),
     porCliente: Array.from(porCliente.values())
       .map((c) => ({ cliente: c.cliente, numFolios: c.folios.size, kg: c.kg, pz: c.pz, total: redondearCentavosVentas(c.total) }))
@@ -3045,7 +3045,7 @@ function generarTXTVentas(ventas, periodo) {
   }
   lineas.push('');
   lineas.push('RESUMEN POR PRODUCTO:');
-  r.porProducto.forEach((p) => lineas.push(`  ${p.producto}  ${window.formatearKg(p.cantidad, p.producto)}  PRECIO PROMEDIO: ${window.formatearMoneda(p.precioPromedio)}  ${window.formatearMoneda(p.total)}`));
+  r.porProducto.forEach((p) => lineas.push(`  ${p.producto}  ${window.formatearKg(p.cantidad, p.producto)}  PRECIO PROMEDIO: ${window.formatearMonedaPrecio(p.precioPromedio)}  ${window.formatearMoneda(p.total)}`));
   lineas.push('');
   lineas.push('RESUMEN POR CLIENTE:');
   r.porCliente.forEach((c) => lineas.push(`  ${c.cliente}  FOLIOS: ${c.numFolios}  ${textoCantidadPorUnidad(c.kg, c.pz)}  ${window.formatearMoneda(c.total)}`));
@@ -3123,7 +3123,7 @@ function generarPDFVentas(ventas, periodo) {
   }
   [
     ['RESUMEN POR PRODUCTO', ['PRODUCTO', 'CANTIDAD', 'PRECIO PROMEDIO', 'SUBTOTAL'], [62, 40, 40, 40],
-      r.porProducto.map((p) => [p.producto, window.formatearKg(p.cantidad, p.producto), window.formatearMoneda(p.precioPromedio), window.formatearMoneda(p.total)])],
+      r.porProducto.map((p) => [p.producto, window.formatearKg(p.cantidad, p.producto), window.formatearMonedaPrecio(p.precioPromedio), window.formatearMoneda(p.total)])],
     ['RESUMEN POR CLIENTE', ['CLIENTE', 'NÚM. DE FOLIOS', 'CANTIDAD', 'SUBTOTAL'], [62, 30, 50, 40],
       r.porCliente.map((c) => [c.cliente, String(c.numFolios), textoCantidadPorUnidad(c.kg, c.pz), window.formatearMoneda(c.total)])]
   ].forEach(([titulo, encabezado, anchos, filas]) => {
@@ -3159,7 +3159,7 @@ function construirFilasCSVVentas(ventas) {
     if (folioMuestraSubtotal(g)) filas.push({ ...vacia, seccion: 'SUBTOTAL', folio: g.folio, total: g.subtotal });
   });
   r.sinLineas.forEach((s) => filas.push({ ...vacia, seccion: 'SIN LINEAS', folio: s.folio, cliente: s.cliente, fecha: s.fecha, material: 'SIN LINEAS', total: s.totalVenta }));
-  r.porProducto.forEach((p) => filas.push({ ...vacia, seccion: 'PRODUCTO', material: p.producto, cantidad: p.cantidad, unidad: p.unidad, precioPromedio: p.precioPromedio, total: p.total }));
+  r.porProducto.forEach((p) => filas.push({ ...vacia, seccion: 'PRODUCTO', material: p.producto, cantidad: p.cantidad, unidad: p.unidad, precioPromedio: window.redondearPrecio(p.precioPromedio), total: p.total }));
   r.porCliente.forEach((c) => filas.push({ ...vacia, seccion: 'CLIENTE', cliente: c.cliente, folios: c.numFolios, kg: c.kg, pz: c.pz, total: c.total }));
   return filas;
 }

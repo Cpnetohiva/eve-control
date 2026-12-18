@@ -118,4 +118,33 @@ afirmar(/id="pr-precio"[^>]*step="0\.0001"[^>]*min="0"/.test(preciosSrc), 'Preci
 ['js/cotizaciones.js', 'js/ordenescompra.js', 'js/recibosdinero.js'].forEach((f) => afirmar(/precioExcedeDecimales\(/.test(leer(f)), `${f} valida máximo 4 decimales en precio`));
 ['js/cotizaciones-pdf.js', 'js/ordenescompra-pdf.js', 'js/recibosdinero-pdf.js'].forEach((f) => afirmar(/formatearMonedaPrecio\(p\.precioUnitario\)/.test(leer(f)), `${f} muestra el precio con formatearMonedaPrecio`));
 
+// ── 5) Reporte de ventas: precio promedio por producto a 4 decimales ───────────────────────────────────────────────────────
+const reportesSrc = leer('js/reportes.js');
+const cxcSrc = leer('js/cxc.js');
+try {
+  vm.runInContext(extraer(cxcSrc, 'construirDocsCxCDesdeVenta') + '\nthis.EVE_CXC = { construirDocsCxCDesdeVenta };', sandbox);
+  vm.runInContext(['redondearCentavosVentas', 'compararAlfabeticoVentas', 'construirReporteVentas'].map((n) => extraer(reportesSrc, n)).join('\n')
+    + '\nthis.fr = construirReporteVentas;', sandbox);
+} catch (e) { afirmar(false, 'cargar construirReporteVentas: ' + e.message); }
+const lineaReporte = (material, cantidad, precioUnitario) => {
+  const subtotal = w.calcularImporte(cantidad, precioUnitario);
+  return { material, cantidad, unidad: 'KG', precioUnitario, subtotal, ivaTrasladado: 0, ivaRetenido: 0, totalLinea: subtotal };
+};
+if (sandbox.fr) {
+  const promedioDe = (ventas, producto) => (sandbox.fr(ventas).porProducto.find((p) => p.producto === producto) || {}).precioPromedio;
+  igual(promedioDe([{ id: 'a', folio: 'V-1', cliente: 'CPR', fecha: '2026-12-18', lineas: [lineaReporte('PET ETIQUETA', 21350, 14.4588)] }], 'PET ETIQUETA'),
+    14.4588, 'precioPromedio de una partida 21350 kg a 14.4588');
+  const dos = [
+    { id: 'b', folio: 'V-2', cliente: 'CPR', fecha: '2026-12-18', lineas: [lineaReporte('PET', 1000, 10.1234)] },
+    { id: 'c', folio: 'V-3', cliente: 'CPR', fecha: '2026-12-18', lineas: [lineaReporte('PET', 1000, 10.1236)] }
+  ];
+  igual(promedioDe(dos, 'PET'), 10.1235, 'precioPromedio de 1000 kg a 10.1234 y 1000 kg a 10.1236');
+  const rep = sandbox.fr(dos);
+  igual(rep.porProducto[0].total, 20247, 'subtotal del producto sigue a centavos');
+  igual(rep.totalVentas, 20247, 'total del reporte sigue a centavos');
+}
+afirmar(/PRECIO PROMEDIO: \$\{window\.formatearMonedaPrecio\(p\.precioPromedio\)\}/.test(reportesSrc), 'TXT de ventas: precio promedio con formatearMonedaPrecio');
+afirmar(/window\.formatearMonedaPrecio\(p\.precioPromedio\), window\.formatearMoneda\(p\.total\)\]/.test(reportesSrc), 'PDF de ventas: precio promedio con formatearMonedaPrecio');
+afirmar(/precioPromedio: window\.redondearPrecio\(p\.precioPromedio\)/.test(reportesSrc), 'CSV de ventas: precio promedio con redondearPrecio');
+
 console.log(`${ok}/${total} verificaciones OK`);
