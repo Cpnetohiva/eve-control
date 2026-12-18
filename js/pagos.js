@@ -777,7 +777,8 @@ async function manejarEnvioFormulario(evento) {
     precioPorKg: document.getElementById('pg-precio').value,
     pagado: document.getElementById('pg-pagado').value,
     fecha: document.getElementById('pg-fecha').value,
-    abonoSaldoInicial: document.getElementById('pg-saldo-inicial').checked
+    abonoSaldoInicial: document.getElementById('pg-saldo-inicial').checked,
+    formaPago: document.getElementById('pg-forma-pago').value
   };
   const nota = document.getElementById('pg-nota').value.trim();
   const pendientes = obtenerTicketsPendientes(datos.proveedor);
@@ -793,6 +794,8 @@ async function manejarEnvioFormulario(evento) {
     try {
       const registro = construirRegistroDesdeFormulario(datos);
       if (nota) registro.nota = nota;
+      // Forma de pago del pago manual (no tiene recibo de pago): ¿Dónde está el dinero? la usa para separar efectivo y bancos.
+      registro.formaPago = String(datos.formaPago || '').trim() || 'Efectivo';
       const cxpVinculada = window.EVE_CXP && !registro.abonoSaldoInicial
         ? window.EVE.cuentasPorPagar.find((c) => String(c.ticket) === String(registro.ticket))
         : null;
@@ -883,6 +886,7 @@ function crearFormulario() {
       <input type="number" id="pg-precio" placeholder="Precio/Kg" step="0.01" required>
       <input type="number" id="pg-pagado" placeholder="Pagado" step="0.01" required>
       <input type="date" id="pg-fecha" required>
+      <select id="pg-forma-pago" title="Forma de pago" required>${(window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro']).map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
       <input type="text" id="pg-total" placeholder="Total" disabled>
       <input type="text" id="pg-nota" placeholder="Nota (requerida si el ticket no está en CxP)">
       <label><input type="checkbox" id="pg-saldo-inicial"> Abono a saldo inicial</label>
@@ -1364,9 +1368,10 @@ const COLUMNAS_CAPTURA_PAGOS = [
     clave: 'proveedor', etiqueta: 'Proveedor', ancho: '38%', truncar: false,
     formato: (valor, fila) => (fila && fila.abonoSaldoInicial ? `${valor} (Abono a saldo inicial)` : valor)
   },
-  { clave: 'ticket', etiqueta: 'Ticket', ancho: '20%', truncar: true },
+  { clave: 'ticket', etiqueta: 'Ticket', ancho: '14%', truncar: true },
+  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '14%', truncar: true, formato: (valor) => valor || '—' },
   {
-    clave: 'pagado', etiqueta: 'Monto', ancho: '22%', alineacion: 'right', truncar: true,
+    clave: 'pagado', etiqueta: 'Monto', ancho: '14%', alineacion: 'right', truncar: true,
     formato: (valor) => window.formatearMoneda(valor)
   }
 ];

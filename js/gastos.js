@@ -74,7 +74,10 @@ function construirGastoDesdeFormulario(datos) {
   if (!TIPOS_GASTO[datos.tipoGasto]) {
     throw new Error('Tipo de gasto es obligatorio');
   }
+  // Forma de pago (¿Dónde está el dinero?: efectivo o bancos). Sin valor queda Efectivo. Los gastos viejos sin el campo no se migran.
+  const formaPago = String(datos.formaPago || '').trim() || 'Efectivo';
   return {
+    formaPago,
     montoBase,
     iva,
     tipoGasto: datos.tipoGasto,
@@ -125,6 +128,7 @@ async function manejarEnvioFormulario(evento) {
     montoBase: document.getElementById('ga-monto-base').value,
     iva: 0,
     tipoGasto: document.getElementById('ga-tipo').value,
+    formaPago: document.getElementById('ga-forma-pago').value,
     concepto: document.getElementById('ga-concepto').value,
     beneficiario: document.getElementById('ga-beneficiario').value,
     fecha: document.getElementById('ga-fecha').value,
@@ -166,6 +170,7 @@ function crearFormulario() {
         <option value="financiamiento">Financiamiento (deuda)</option>
         <option value="inversion">Inversión (compra de activo o mejora)</option>
       </select>
+      <select id="ga-forma-pago" title="Forma de pago" required>${(window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro']).map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
       <input type="text" id="ga-notas" placeholder="Notas (opcional)">
     </div>
     <button type="submit" class="btn-primary">Guardar</button>
@@ -184,6 +189,7 @@ async function manejarEnvioEdicion(evento) {
     montoBase: conservaIva ? anterior.montoBase : document.getElementById('gae-monto-base').value,
     iva: conservaIva ? anterior.iva : 0,
     tipoGasto: document.getElementById('gae-tipo').value,
+    formaPago: document.getElementById('gae-forma-pago').value,
     concepto: document.getElementById('gae-concepto').value,
     beneficiario: document.getElementById('gae-beneficiario').value,
     fecha: document.getElementById('gae-fecha').value,
@@ -198,7 +204,7 @@ async function manejarEnvioEdicion(evento) {
       registroId: editandoId,
       accion: 'edicion',
       valorAnterior: anterior
-        ? { montoBase: anterior.montoBase, iva: anterior.iva, tipoGasto: tipoDeGasto(anterior), concepto: anterior.concepto, beneficiario: anterior.beneficiario, fecha: anterior.fecha, notas: anterior.notas }
+        ? { montoBase: anterior.montoBase, iva: anterior.iva, tipoGasto: tipoDeGasto(anterior), formaPago: anterior.formaPago || '', concepto: anterior.concepto, beneficiario: anterior.beneficiario, fecha: anterior.fecha, notas: anterior.notas }
         : null,
       valorNuevo: gasto,
       motivo
@@ -234,6 +240,7 @@ function crearModalEdicion() {
           <option value="financiamiento">Financiamiento (deuda)</option>
         <option value="inversion">Inversión (compra de activo o mejora)</option>
         </select>
+        <select id="gae-forma-pago" title="Forma de pago" required>${(window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro']).map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
         <input type="text" id="gae-iva-lectura" placeholder="IVA" title="IVA capturado antes; se conserva y no se puede editar" disabled style="display:none">
         <input type="text" id="gae-total" placeholder="Total" disabled style="display:none">
         <input type="text" id="gae-notas" placeholder="Notas (opcional)">
@@ -262,6 +269,10 @@ function abrirModalEdicion(registro) {
   inputIvaLectura.value = conservaIva ? `IVA ${window.formatearMoneda(registro.iva)}` : '';
   inputTotal.value = conservaIva ? `Total ${window.formatearMoneda((Number(registro.montoBase) || 0) + (Number(registro.iva) || 0))}` : '';
   document.getElementById('gae-tipo').value = tipoDeGasto(registro);
+  // Un gasto viejo sin forma de pago se muestra como Efectivo (así cuenta en ¿Dónde está el dinero?); otro valor se agrega si no está.
+  const selectForma = document.getElementById('gae-forma-pago');
+  if (window.agregarOpcionSiArchivado && registro.formaPago) window.agregarOpcionSiArchivado(selectForma, registro.formaPago);
+  selectForma.value = registro.formaPago || 'Efectivo';
   document.getElementById('gae-concepto').value = registro.concepto || '';
   document.getElementById('gae-beneficiario').value = registro.beneficiario || '';
   document.getElementById('gae-fecha').value = registro.fecha;
@@ -514,11 +525,12 @@ function crearStats() {
 
 const COLUMNAS_CAPTURA_GASTOS = [
   { clave: 'fecha', etiqueta: 'Fecha', ancho: '16%', truncar: true, formato: (valor) => window.formatearFecha(valor) },
-  { clave: 'beneficiario', etiqueta: 'Beneficiario', ancho: '26%', truncar: false },
-  { clave: 'concepto', etiqueta: 'Concepto', ancho: '26%', truncar: false },
-  { clave: 'montoBase', etiqueta: 'Monto Base', ancho: '16%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
+  { clave: 'beneficiario', etiqueta: 'Beneficiario', ancho: '22%', truncar: false },
+  { clave: 'concepto', etiqueta: 'Concepto', ancho: '22%', truncar: false },
+  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '12%', truncar: true, formato: (valor) => valor || 'Efectivo' },
+  { clave: 'montoBase', etiqueta: 'Monto Base', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
   {
-    clave: 'total', etiqueta: 'Total', ancho: '16%', alineacion: 'right', truncar: true,
+    clave: 'total', etiqueta: 'Total', ancho: '14%', alineacion: 'right', truncar: true,
     formato: (valor, fila) => window.formatearMoneda((Number(fila.montoBase) || 0) + (Number(fila.iva) || 0))
   }
 ];

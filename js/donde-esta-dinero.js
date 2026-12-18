@@ -1,10 +1,12 @@
 (function () {
 
-// Finanzas › ¿Dónde está el dinero? Reporte del dinero que está en manos de los proveedores como anticipo.
-//   Anticipos al inicio + Dinero entregado a proveedores − Pago tickets − Uso de anticipo = Anticipos al final.
-// Todas las cifras salen de window.EVE_ANTICIPOS.dondeEstaElDinero (el mismo motor que usa el Dashboard Ejecutivo de socios); aquí solo
-// se pinta, se compara con el Flujo de efectivo (window.EVE_FLUJO, sin IVA) y se exporta a PDF.
-// Fuentes: recibos_pago (una lectura al abrir), pagos y proveedores (ya en window.EVE).
+// Finanzas › ¿Dónde está el dinero? (v2). Cuatro renglones del periodo, sin IVA y sin revertidos:
+//   Se cobró − Se pagó material − Se pagaron gastos (+ Otros movimientos del Flujo) = Dinero disponible, en efectivo y en bancos.
+// Las cifras salen de window.EVE_ANTICIPOS.calcularDondeEstaElDinero sobre los MISMOS movimientos del Flujo de efectivo
+// (EVE_FLUJO.construirMovimientosFlujo: cobros agrupados por grupoPagoId, pagos de CxP / recibos, gastos y flujo_movimientos), así que el
+// disponible se compara con el neto del Flujo para las mismas fechas. Bancos = forma de pago transferencia (EVE_ANTICIPOS.clasificarCaja).
+// Dentro de «Se pagó material» sigue el reporte de anticipos (dinero en manos de proveedores, EVE_ANTICIPOS.dondeEstaElDinero).
+// Fuentes: recibos_pago (una lectura al abrir); pagos, proveedores, cobros, gastos, flujo_movimientos, cuentas por cobrar y ventas (window.EVE).
 
 const A = () => window.EVE_ANTICIPOS;
 const moneda = (v) => window.formatearMoneda(v);
@@ -61,7 +63,23 @@ function calcularReporte(recibos, filtrosReporte, hoy) {
     const comparacion = A().compararConFlujo(entregado, (flujo.porProveedor.get(n) || 0) / 100, A().ivaPagosPeriodo(pagos, rango.desde, rango.hasta, n));
     return { proveedor: n, ...comparacion };
   }).filter((c) => !c.cuadra).sort((a, b) => a.proveedor.localeCompare(b.proveedor));
+  reporte.v2 = calcularV2(recibos, rango.desde, rango.hasta);
   return reporte;
+}
+
+// Cobrado, material, gastos, otros y disponible (efectivo / bancos) del periodo, más la comparación con el neto del Flujo.
+function calcularV2(recibos, desde, hasta) {
+  const eve = window.EVE || {};
+  const movimientos = window.EVE_FLUJO.construirMovimientosFlujo({
+    cobros: eve.cobros || [], pagos: eve.registrosPagos || [], gastos: eve.gastos || [], movimientosManuales: eve.flujoMovimientos || [],
+    cuentasPorCobrar: eve.cuentasPorCobrar || [], ventas: eve.ventas || [], recibosPago: recibos || []
+  });
+  const v2 = A().calcularDondeEstaElDinero(desde, hasta, {
+    movimientosFlujo: movimientos, recibos: recibos || [], pagos: eve.registrosPagos || [], proveedores: eve.proveedores || []
+  });
+  const enRango = movimientos.filter((m) => (!desde || m.fecha >= desde) && (!hasta || m.fecha <= hasta));
+  v2.flujo = A().compararDisponibleConFlujo(v2.disponible.total, window.EVE_FLUJO.calcularTotalesFlujo(enRango).neto);
+  return v2;
 }
 
 function fuentesFaltantes() {
@@ -69,6 +87,9 @@ function fuentesFaltantes() {
   const faltan = [];
   if (!Array.isArray(eve.registrosPagos)) faltan.push('pagos');
   if (!Array.isArray(eve.proveedores)) faltan.push('proveedores (saldo de anticipos)');
+  if (!Array.isArray(eve.cobros)) faltan.push('cobros');
+  if (!Array.isArray(eve.gastos)) faltan.push('gastos');
+  if (!Array.isArray(eve.flujoMovimientos)) faltan.push('movimientos del Flujo');
   return faltan;
 }
 
@@ -98,9 +119,12 @@ function textoComprobacionFlujo(f) {
     : `${base}, pero Dinero entregado es ${moneda(f.dineroEntregado)}. Diferencia: ${moneda(f.diferencia)}.`;
 }
 
-function construirVista(r) {
+function construirBloqueAnticipos(r) {
   const cont = document.createElement('div');
-  cont.className = 'ded-vista';
+  cont.className = 'ded-anticipos';
+  const subtitulo = document.createElement('h4');
+  subtitulo.textContent = 'Dinero en manos de proveedores (anticipos)';
+  cont.appendChild(subtitulo);
 
   const bloque = document.createElement('table');
   bloque.className = 'tabla-destaraje ded-bloque';
@@ -183,6 +207,187 @@ function construirVista(r) {
   return cont;
 }
 
+// Textos de los renglones grandes (pantalla, PDF y TXT usan los mismos).
+const NOTA_NEGATIVO = 'Posible retiro o depósito entre caja y banco no registrado.';
+function renglonesPrincipales(v2) {
+  const filas = [
+    { clave: 'cobrado', titulo: 'Se cobró', sub: 'Dinero recibido de clientes', b: v2.cobrado, signo: '+' },
+    { clave: 'material', titulo: 'Se pagó material', sub: 'Dinero entregado a proveedores', b: v2.material, signo: '−' },
+    { clave: 'gastos', titulo: 'Se pagaron gastos', sub: '', b: v2.gastos, signo: '−' }
+  ];
+  if (centavos(v2.otros.total) !== 0) filas.push({ clave: 'otros', titulo: 'Otros movimientos', sub: 'Movimientos manuales del Flujo (sin saldo inicial)', b: v2.otros, signo: v2.otros.total < 0 ? '−' : '+' });
+  filas.push({ clave: 'disponible', titulo: 'Dinero disponible', sub: '', b: v2.disponible, signo: '=' });
+  return filas;
+}
+
+function textoComprobacionDisponible(f) {
+  return f.cuadra ? `Coincide con el neto del Flujo de efectivo para las mismas fechas (${moneda(f.netoFlujo)}).`
+    : `No coincide con el neto del Flujo de efectivo (${moneda(f.netoFlujo)}). Diferencia: ${moneda(f.diferencia)}.`;
+}
+
+function tablaSimple(clase, encabezados, filas, pie) {
+  const tabla = document.createElement('table');
+  tabla.className = `tabla-destaraje ${clase}`;
+  const thead = document.createElement('thead');
+  const trh = document.createElement('tr');
+  encabezados.forEach(([texto, tipo]) => { const th = document.createElement('th'); th.textContent = texto; th.dataset.tipo = tipo; trh.appendChild(th); });
+  thead.appendChild(trh);
+  tabla.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  if (filas.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = encabezados.length;
+    td.textContent = 'Sin movimientos en el periodo';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+  filas.forEach((valores) => {
+    const tr = document.createElement('tr');
+    valores.forEach((v) => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+    tbody.appendChild(tr);
+  });
+  tabla.appendChild(tbody);
+  if (pie) {
+    const tfoot = document.createElement('tfoot');
+    const tr = document.createElement('tr');
+    tr.style.fontWeight = '700';
+    pie.forEach((v) => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+    tfoot.appendChild(tr);
+    tabla.appendChild(tfoot);
+  }
+  return tabla;
+}
+
+function construirDetalle(clave, r) {
+  const v2 = r.v2;
+  const caja = document.createElement('div');
+  caja.className = `ded-detalle ded-detalle-${clave}`;
+  if (clave === 'cobrado') {
+    caja.appendChild(tablaSimple('ded-tabla-cobrado', [['Fecha', 'fecha'], ['Cliente', 'texto'], ['Forma de pago', 'texto'], ['Dinero recibido', 'moneda']],
+      v2.cobrado.detalle.map((c) => [fecha(c.fecha), c.cliente, c.formaPago, moneda(c.importe)]), ['Total', '', '', moneda(v2.cobrado.total)]));
+  } else if (clave === 'material') {
+    caja.appendChild(tablaSimple('ded-tabla-material',
+      [['Proveedor', 'texto'], ['Pago tickets', 'moneda'], ['Quedó de anticipo', 'moneda'], ['Dinero entregado', 'moneda'], ['Efectivo', 'moneda'], ['Bancos', 'moneda'], ['Uso de anticipo (sin dinero nuevo)', 'moneda']],
+      v2.material.detalle.map((p) => [p.proveedor, moneda(p.pagoTickets), moneda(p.quedoAnticipo), moneda(p.dineroEntregado), moneda(p.efectivo), moneda(p.bancos), moneda(p.usoAnticipo)]),
+      ['Total', '', '', moneda(v2.material.total), moneda(v2.material.efectivo), moneda(v2.material.bancos), moneda(v2.material.usoAnticipo)]));
+    const nota = document.createElement('p');
+    nota.style.cssText = 'color:var(--gris-oscuro);font-size:0.9rem';
+    nota.textContent = 'Dinero entregado = Pago tickets + Quedó de anticipo. El Uso de anticipo (sin dinero nuevo) es informativo y no suma: ese dinero se contó cuando se entregó el anticipo.';
+    caja.appendChild(nota);
+    caja.appendChild(construirBloqueAnticipos(r));
+  } else if (clave === 'gastos') {
+    caja.appendChild(tablaSimple('ded-tabla-gastos', [['Fecha', 'fecha'], ['Concepto', 'texto'], ['Beneficiario', 'texto'], ['Forma de pago', 'texto'], ['Importe', 'moneda']],
+      v2.gastos.detalle.map((g) => [fecha(g.fecha), g.concepto, g.beneficiario, g.formaPago, moneda(g.importe)]), ['Total', '', '', '', moneda(v2.gastos.total)]));
+  } else if (clave === 'otros') {
+    caja.appendChild(tablaSimple('ded-tabla-otros', [['Fecha', 'fecha'], ['Tipo', 'texto'], ['Concepto', 'texto'], ['Contraparte', 'texto'], ['Importe', 'moneda']],
+      v2.otros.detalle.map((o) => [fecha(o.fecha), o.tipo, o.concepto, o.contraparte, moneda(o.importe)]), ['Total', '', '', '', moneda(v2.otros.total)]));
+  } else if (clave === 'disponible') {
+    const lineas = renglonesPrincipales(v2).filter((f) => f.clave !== 'disponible');
+    caja.appendChild(tablaSimple('ded-tabla-disponible', [['Concepto', 'texto'], ['Efectivo', 'moneda'], ['Bancos', 'moneda'], ['Total', 'moneda']],
+      lineas.map((f) => [`${f.signo} ${f.titulo}`, moneda(f.b.efectivo), moneda(f.b.bancos), moneda(f.b.total)]),
+      ['= Dinero disponible', moneda(v2.disponible.efectivo), moneda(v2.disponible.bancos), moneda(v2.disponible.total)]));
+  }
+  return caja;
+}
+
+const abiertos = new Set();
+
+function construirVista(r) {
+  const v2 = r.v2;
+  const cont = document.createElement('div');
+  cont.className = 'ded-vista';
+  renglonesPrincipales(v2).forEach((f) => {
+    const renglon = document.createElement('div');
+    renglon.className = `ded-renglon ded-renglon-${f.clave}`;
+    renglon.style.cssText = `display:flex;flex-wrap:wrap;align-items:center;gap:0.5rem 1rem;padding:0.85rem 0;border-bottom:1px solid #e3e6eb;${f.clave === 'disponible' ? 'border-top:2px solid var(--azul-marino);' : ''}`;
+    const textos = document.createElement('div');
+    textos.style.cssText = 'flex:1 1 220px';
+    const titulo = document.createElement('div');
+    titulo.className = 'ded-renglon-titulo';
+    titulo.style.cssText = 'font-size:1.15rem;font-weight:700';
+    titulo.textContent = f.titulo;
+    textos.appendChild(titulo);
+    if (f.sub) {
+      const sub = document.createElement('div');
+      sub.style.cssText = 'color:var(--gris-oscuro);font-size:0.85rem';
+      sub.textContent = f.sub;
+      textos.appendChild(sub);
+    }
+    const monto = document.createElement('div');
+    monto.className = 'ded-renglon-monto';
+    monto.style.cssText = `font-size:1.4rem;font-weight:700;min-width:170px;text-align:right;${f.clave === 'disponible' && f.b.total < 0 ? 'color:#c62828' : ''}`;
+    monto.textContent = moneda(f.b.total);
+    const boton = document.createElement('button');
+    boton.type = 'button';
+    boton.className = 'btn-secondary ded-ver-detalle';
+    boton.textContent = abiertos.has(f.clave) ? 'Ocultar detalle' : 'Ver detalle';
+    renglon.appendChild(textos);
+    renglon.appendChild(monto);
+    renglon.appendChild(boton);
+    cont.appendChild(renglon);
+    if (f.clave === 'disponible') {
+      const cajas = document.createElement('div');
+      cajas.className = 'ded-cajas';
+      cajas.style.cssText = 'display:flex;gap:1.5rem;flex-wrap:wrap;margin:0.35rem 0 0.25rem;font-size:1.05rem';
+      [['Efectivo', f.b.efectivo], ['Bancos', f.b.bancos]].forEach(([etiqueta, valor]) => {
+        const s = document.createElement('span');
+        s.className = `ded-caja-${etiqueta.toLowerCase()}`;
+        s.textContent = `${etiqueta}: ${moneda(valor)}`;
+        if (valor < 0) s.style.color = '#c62828';
+        cajas.appendChild(s);
+      });
+      cont.appendChild(cajas);
+      if (f.b.hayNegativo) {
+        const nota = document.createElement('p');
+        nota.className = 'ded-nota-negativo';
+        nota.style.cssText = 'margin:0.25rem 0;color:#b26a00;font-weight:600';
+        nota.textContent = NOTA_NEGATIVO;
+        cont.appendChild(nota);
+      }
+    }
+    const detalle = construirDetalle(f.clave, r);
+    detalle.style.display = abiertos.has(f.clave) ? '' : 'none';
+    detalle.style.margin = '0.5rem 0 0.75rem';
+    cont.appendChild(detalle);
+    boton.addEventListener('click', () => {
+      const abrir = detalle.style.display === 'none';
+      detalle.style.display = abrir ? '' : 'none';
+      boton.textContent = abrir ? 'Ocultar detalle' : 'Ver detalle';
+      if (abrir) abiertos.add(f.clave); else abiertos.delete(f.clave);
+    });
+  });
+  const comprobacion = document.createElement('div');
+  comprobacion.className = 'ded-comprobacion-neto';
+  comprobacion.style.cssText = `margin:1rem 0;padding:0.75rem;border-radius:8px;border:2px solid ${v2.flujo.cuadra ? '#1a7f37' : '#c62828'};color:${v2.flujo.cuadra ? '#1a7f37' : '#c62828'};font-weight:600`;
+  comprobacion.textContent = `Dinero disponible ${moneda(v2.disponible.total)}: ${textoComprobacionDisponible(v2.flujo)}`;
+  cont.appendChild(comprobacion);
+  return cont;
+}
+
+// TXT con la misma estructura que la pantalla.
+function generarTXT(r) {
+  const v2 = r.v2;
+  const L = ['¿DÓNDE ESTÁ EL DINERO?', `Del ${fecha(r.desde)} al ${fecha(r.hasta)} (sin IVA)`, ''];
+  renglonesPrincipales(v2).forEach((f) => {
+    L.push(`${f.signo} ${f.titulo}: ${moneda(f.b.total)}  (efectivo ${moneda(f.b.efectivo)} · bancos ${moneda(f.b.bancos)})`);
+  });
+  if (v2.disponible.hayNegativo) L.push(NOTA_NEGATIVO);
+  L.push(`Comprobación: ${textoComprobacionDisponible(v2.flujo)}`, '', 'SE COBRÓ');
+  v2.cobrado.detalle.forEach((c) => L.push(`  ${fecha(c.fecha)}  ${c.cliente}  ${c.formaPago}  ${moneda(c.importe)}`));
+  L.push('', 'SE PAGÓ MATERIAL (Dinero entregado = Pago tickets + Quedó de anticipo)');
+  v2.material.detalle.forEach((p) => L.push(`  ${p.proveedor}  Dinero entregado ${moneda(p.dineroEntregado)} (tickets ${moneda(p.pagoTickets)} + anticipo ${moneda(p.quedoAnticipo)})${centavos(p.usoAnticipo) ? ` · Uso de anticipo (sin dinero nuevo) ${moneda(p.usoAnticipo)}` : ''}`));
+  L.push('', 'SE PAGARON GASTOS');
+  v2.gastos.detalle.forEach((g) => L.push(`  ${fecha(g.fecha)}  ${g.concepto}  ${g.beneficiario}  ${g.formaPago}  ${moneda(g.importe)}`));
+  if (centavos(v2.otros.total) !== 0) {
+    L.push('', 'OTROS MOVIMIENTOS');
+    v2.otros.detalle.forEach((o) => L.push(`  ${fecha(o.fecha)}  ${o.tipo}  ${o.concepto}  ${moneda(o.importe)}`));
+  }
+  const texto = L.join('\n');
+  if (window.descargarArchivo) window.descargarArchivo(new Blob([texto], { type: 'text/plain;charset=utf-8' }), `Donde_esta_el_dinero_${r.desde}_${r.hasta}.txt`);
+  return texto;
+}
+
 // ── PDF ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 async function generarPDF(r) {
@@ -199,8 +404,32 @@ async function generarPDF(r) {
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(11);
   pdf.text(`Del ${fecha(r.desde)} al ${fecha(r.hasta)}`, ancho - 14, 25, { align: 'right' });
+  const v2 = r.v2;
   pdf.autoTable({
     startY: 34,
+    head: [['', 'Efectivo', 'Bancos', 'Total']],
+    body: renglonesPrincipales(v2).map((f) => [`${f.signo} ${f.titulo}`, moneda(f.b.efectivo), moneda(f.b.bancos), moneda(f.b.total)]),
+    headStyles: { fillColor: marca },
+    columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } }
+  });
+  let yv2 = pdf.lastAutoTable.finalY + 6;
+  pdf.setFontSize(10);
+  if (v2.disponible.hayNegativo) { pdf.text(NOTA_NEGATIVO, 14, yv2); yv2 += 5; }
+  const lineasNeto = pdf.splitTextToSize(`Comprobación: ${textoComprobacionDisponible(v2.flujo)}`, ancho - 28);
+  pdf.text(lineasNeto, 14, yv2);
+  yv2 += lineasNeto.length * 5 + 2;
+  pdf.autoTable({ startY: yv2, head: [['Se cobró', 'Cliente', 'Forma de pago', 'Dinero recibido']], body: v2.cobrado.detalle.map((c) => [fecha(c.fecha), c.cliente, c.formaPago, moneda(c.importe)]), headStyles: { fillColor: marca }, columnStyles: { 3: { halign: 'right' } } });
+  pdf.autoTable({ startY: pdf.lastAutoTable.finalY + 4, head: [['Se pagó material', 'Pago tickets', 'Quedó de anticipo', 'Dinero entregado', 'Uso de anticipo (sin dinero nuevo)']], body: v2.material.detalle.map((p) => [p.proveedor, moneda(p.pagoTickets), moneda(p.quedoAnticipo), moneda(p.dineroEntregado), moneda(p.usoAnticipo)]), headStyles: { fillColor: marca }, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
+  pdf.autoTable({ startY: pdf.lastAutoTable.finalY + 4, head: [['Se pagaron gastos', 'Concepto', 'Beneficiario', 'Forma de pago', 'Importe']], body: v2.gastos.detalle.map((g) => [fecha(g.fecha), g.concepto, g.beneficiario, g.formaPago, moneda(g.importe)]), headStyles: { fillColor: marca }, columnStyles: { 4: { halign: 'right' } } });
+  if (centavos(v2.otros.total) !== 0) {
+    pdf.autoTable({ startY: pdf.lastAutoTable.finalY + 4, head: [['Otros movimientos', 'Tipo', 'Concepto', 'Importe']], body: v2.otros.detalle.map((o) => [fecha(o.fecha), o.tipo, o.concepto, moneda(o.importe)]), headStyles: { fillColor: marca }, columnStyles: { 3: { halign: 'right' } } });
+  }
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(12);
+  pdf.text('Dinero en manos de proveedores (anticipos)', 14, pdf.lastAutoTable.finalY + 8);
+  pdf.setFont('helvetica', 'normal');
+  pdf.autoTable({
+    startY: pdf.lastAutoTable.finalY + 11,
     body: lineasBloque(r).map(([etiqueta, monto]) => [etiqueta, moneda(monto)]),
     styles: { fontSize: 12 },
     columnStyles: { 1: { halign: 'right' } },
@@ -251,22 +480,24 @@ async function refrescar() {
   reporteActual = calcularReporte(recibosCargados, filtros);
   contenido.innerHTML = '';
   contenido.appendChild(construirVista(reporteActual));
-  window.activarOrdenamiento(contenido.querySelector('.ded-vivos'));
+  contenido.querySelectorAll('.ded-vivos, .ded-tabla-cobrado, .ded-tabla-material, .ded-tabla-gastos, .ded-tabla-otros').forEach((tabla) => window.activarOrdenamiento(tabla));
 }
 
 function render(container) {
   filtros = { periodo: 'semana', desde: '', hasta: '' };
+  abiertos.clear();
   recibosCargados = null;
   const tarjeta = document.createElement('div');
   tarjeta.className = 'card';
   tarjeta.innerHTML = `
     <h3>¿Dónde está el dinero?</h3>
-    <p style="color:var(--gris-oscuro);margin-top:0">Dinero entregado a proveedores que todavía no se convierte en material.</p>
+    <p style="color:var(--gris-oscuro);margin-top:0">Lo que se cobró, lo que se pagó de material y de gastos, y el dinero disponible en efectivo y en bancos (sin IVA).</p>
     <div class="filtros-bar" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:flex-end">
       <label class="filtro-campo"><span>Periodo</span><select id="ded-periodo"></select></label>
       <label class="filtro-campo ded-personalizado"><span>Desde</span><input type="date" id="ded-desde"></label>
       <label class="filtro-campo ded-personalizado"><span>Hasta</span><input type="date" id="ded-hasta"></label>
       <button type="button" id="ded-pdf" class="btn-secondary">Exportar PDF</button>
+      <button type="button" id="ded-txt" class="btn-secondary">Exportar TXT</button>
     </div>
     <p id="ded-aviso" style="display:none;color:#c62828;font-weight:600"></p>
     <div id="ded-contenido" style="margin-top:0.75rem">Cargando…</div>`;
@@ -280,11 +511,12 @@ function render(container) {
     if (!reporteActual) return;
     generarPDF(reporteActual).catch((e) => window.showError(e.message));
   });
+  tarjeta.querySelector('#ded-txt').addEventListener('click', () => { if (reporteActual) generarTXT(reporteActual); });
   container.appendChild(tarjeta);
   refrescar().catch((e) => window.showError(e.message));
 }
 
 window.EVE_MODULES.dondeDinero = { render };
-window.EVE_DONDE_DINERO = { calcularReporte, salidasProveedoresFlujo, construirVista, generarPDF, textoComprobacionFlujo };
+window.EVE_DONDE_DINERO = { calcularReporte, calcularV2, salidasProveedoresFlujo, construirVista, construirBloqueAnticipos, generarPDF, generarTXT, textoComprobacionFlujo, renglonesPrincipales, NOTA_NEGATIVO };
 
 })();

@@ -2655,17 +2655,28 @@ Es un estado de cuenta para enseñarle o mandarle al proveedor. El botón **Esta
 
 ### 18.7 ¿Dónde está el dinero? (Finanzas)
 
-Es una pestaña de Finanzas, para quien tiene permiso de Flujo. Responde cuánto dinero está en manos de los proveedores como anticipo.
+Es una pestaña de Finanzas, para quien tiene permiso de Flujo. Desde diciembre de 2026 responde, para el periodo elegido (Esta semana por defecto, de lunes a domingo), **cuánto se cobró, cuánto se pagó de material y de gastos, y cuánto dinero queda disponible en efectivo y en bancos**. Todas las cifras van sin IVA y sin registros revertidos.
 
-- Mismo selector de periodo (Esta semana por defecto).
-- Bloque principal: **Anticipos al inicio + Dinero entregado a proveedores − Pago tickets − Uso de anticipo = Anticipos al final**. Si hubo anticipos capturados sin recibo, salen en su propia línea. Si la suma no cierra al centavo, se avisa.
-- **Comprobación con Flujo**: las salidas a proveedores del Flujo (sin IVA) más el IVA de esos pagos tienen que dar el Dinero entregado del periodo. Si no cuadra, sale en rojo con el proveedor y la diferencia. Los "Anticipo a proveedor" capturados a mano en Flujo se mencionan aparte.
-- **Anticipos vivos por proveedor**, de mayor a menor: cuánto tiene pendiente cada uno, la fecha de su anticipo más antiguo sin surtir y cuántos días lleva. Se cuenta como siempre: lo más antiguo se surte primero.
-- **Exportar PDF**.
+- **Cuatro renglones grandes**, cada uno con **Ver detalle**:
+  - **Se cobró** (Dinero recibido de clientes): un renglón por cobro (los cobros con el mismo `grupoPagoId` van juntos), con fecha, cliente, forma de pago e importe.
+  - **Se pagó material** (Dinero entregado a proveedores): por proveedor, **Dinero entregado = Pago tickets + Quedó de anticipo**, separado en efectivo y bancos. **Uso de anticipo (sin dinero nuevo)** se muestra solo como dato y no suma, porque ese dinero se contó cuando se entregó el anticipo. En el mismo detalle sigue el reporte de anticipos (Anticipos al inicio + Dinero entregado − Pago tickets − Uso de anticipo = Anticipos al final, comprobación con Flujo y anticipos vivos por proveedor).
+  - **Se pagaron gastos**: fecha, concepto, beneficiario, forma de pago e importe.
+  - **Dinero disponible** = Se cobró − Se pagó material − Se pagaron gastos (+ Otros movimientos). Se calcula por separado para **efectivo** y para **bancos**, y los dos montos aparecen debajo.
+- **Otros movimientos** sale solo si no es cero: los movimientos capturados a mano en Flujo de efectivo en el periodo, sin el saldo inicial.
+- **Efectivo o bancos en negativo:** aparece la nota «Posible retiro o depósito entre caja y banco no registrado.» (por ejemplo, se depositó efectivo al banco y no se capturó).
+- **Bancos o efectivo:** solo la forma de pago **Transferencia** (también "transf" o "SPEI", con o sin mayúsculas o acentos) cuenta en bancos. Efectivo, Cheque, Depósito, Otro, o un registro sin forma de pago, cuentan en efectivo. Los registros anteriores a diciembre de 2026 no se migraron: si no tienen forma de pago, cuentan en efectivo.
+  - Cobros: la forma de pago que ya se captura en CxC (Efectivo / Transferencia).
+  - Pagos a proveedores: la forma de pago del recibo de pago (mismo `grupoPagoId`) o la del pago manual de Pagos.
+  - Gastos: el campo nuevo **Forma de pago** del formulario de Gastos.
+  - Movimientos manuales de Flujo: no tienen forma de pago; cuentan en efectivo.
+- **Comprobación con el Flujo de efectivo:** el Dinero disponible debe ser igual al neto del Flujo de efectivo para las mismas fechas (salen de los mismos movimientos). Si no coincide, se avisa en rojo con la diferencia.
+- **Exportar PDF** y **Exportar TXT**, con la misma estructura: los renglones con efectivo, bancos y total, la nota, la comprobación y el detalle de cada renglón. El PDF termina con los anticipos vivos.
+
+**Forma de pago en la captura (diciembre de 2026):** el formulario de **Gastos** (alta y edición) y el formulario manual de **Pagos** tienen el campo **Forma de pago** (Efectivo, Transferencia, Cheque, Depósito, Otro; Efectivo por defecto). Se guarda en el registro (`formaPago`) y aparece en la **Vista para captura** de cada módulo.
 
 ### 18.8 El mismo reporte en el Dashboard Ejecutivo
 
-El Dashboard Ejecutivo de socios tiene la pestaña **Dónde está el dinero** con el mismo reporte. Usa el mismo archivo de cálculo de EVE Control (no una copia), así que las cifras son idénticas para el mismo periodo. Tiene su propio selector de periodo. El interruptor de socios no le aplica, porque el dinero entregado es el mismo.
+El Dashboard Ejecutivo de socios tiene la pestaña **Dónde está el dinero** con el mismo reporte. Usa los mismos archivos de EVE Control (no copias): el motor de anticipos (`anticipos-proveedor.js`) y, desde diciembre de 2026, también `utils.js`, `cobros-agrupados.js` y `flujo.js`, para armar los mismos movimientos del Flujo. Por eso las cifras (cobrado, material, gastos, otros y disponible en efectivo y bancos) son idénticas para el mismo periodo. Arriba van los renglones con su detalle y debajo el reporte de anticipos. Tiene su propio selector de periodo. El interruptor de socios no le aplica.
 
 ---
 

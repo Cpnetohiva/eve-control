@@ -100,11 +100,17 @@ function movimiento(base) {
   return m;
 }
 
-// datos: { cobros, pagos, gastos, movimientosManuales, cuentasPorCobrar, ventas } (las dos últimas solo para convertir cobros a base). Devuelve los movimientos ordenados por fecha y luego por
-// fechaRegistro (desempate estable por el orden de llegada), cada uno con su `saldo` acumulado desde FLUJO_FECHA_INICIO.
+// datos: { cobros, pagos, gastos, movimientosManuales, cuentasPorCobrar, ventas, recibosPago } (cuentasPorCobrar y ventas solo para convertir
+// cobros a base; recibosPago, opcional, solo para la forma de pago de los pagos a proveedor). Devuelve los movimientos ordenados por fecha y
+// luego por fechaRegistro (desempate estable por el orden de llegada), cada uno con su `saldo` acumulado desde FLUJO_FECHA_INICIO.
+// Cada movimiento lleva `formaPago` (texto tal como se capturó, '' si no hay): cobros = formaPago o referencia (forma del modal de CxC),
+// pagos = formaPago del pago o, si no tiene, la de su recibo de pago (mismo grupoPagoId), gastos = formaPago. No cambia ningún monto; la
+// usa ¿Dónde está el dinero? para separar efectivo y bancos (EVE_ANTICIPOS.clasificarCaja).
 function construirMovimientosFlujo(datos) {
   const d = datos || {};
   const movimientos = [];
+  const formaPorGrupo = new Map();
+  (d.recibosPago || []).forEach((r) => { if (r && r.grupoPagoId && r.formaPago && !formaPorGrupo.has(r.grupoPagoId)) formaPorGrupo.set(r.grupoPagoId, r.formaPago); });
 
   // claveCobro: a qué cobro (dinero de una sola operación de CxC) pertenece cada documento; mismo criterio que el listado de Cobros
   // (grupoPagoId, o la regla de 120 s en históricos). Sin el motor cargado se usa grupoPagoId.
@@ -117,7 +123,8 @@ function construirMovimientosFlujo(datos) {
       concepto: c.origen === 'anticipo' ? 'Anticipo cliente' : 'Cobro', contraparte: texto(c.cliente), folio: texto(c.folio),
       entrada: window.cobroSinIva(c, d.cuentasPorCobrar, d.ventas),
       claveCobro: (clavesCobros && clavesCobros.get(c.id || `idx_${indice}`)) || texto(c.grupoPagoId),
-      esSobrante: c.origen === 'anticipo'
+      esSobrante: c.origen === 'anticipo',
+      formaPago: texto(c.formaPago || c.referencia)
     }));
   });
 
@@ -128,7 +135,8 @@ function construirMovimientosFlujo(datos) {
       origen: esAnticipo ? 'anticipo' : 'pago', tipo: TIPO_SALIDA, fecha: p.fecha, fechaRegistro: texto(p.fechaRegistro),
       concepto: esAnticipo ? 'Anticipo a proveedor' : (p.abonoSaldoInicial ? 'Abono a saldo inicial' : 'Pago a proveedor'), contraparte: texto(p.proveedor), folio: texto(p.ticket),
       salida: esAnticipo ? numero(p.pagado) : numero(p.pagado) - numero(p.iva),
-      grupoPagoId: texto(p.grupoPagoId)
+      grupoPagoId: texto(p.grupoPagoId),
+      formaPago: texto(p.formaPago || formaPorGrupo.get(p.grupoPagoId))
     }));
   });
 
@@ -137,7 +145,8 @@ function construirMovimientosFlujo(datos) {
     movimientos.push(movimiento({
       origen: 'gasto', tipo: TIPO_SALIDA, fecha: g.fecha, fechaRegistro: texto(g.fechaRegistro),
       concepto: texto(g.concepto) || 'Gasto', contraparte: texto(g.beneficiario), tipoGasto: texto(g.tipoGasto),
-      salida: numero(g.montoBase ?? g.total ?? g.monto)
+      salida: numero(g.montoBase ?? g.total ?? g.monto),
+      formaPago: texto(g.formaPago)
     }));
   });
 
@@ -148,7 +157,7 @@ function construirMovimientosFlujo(datos) {
       origen: 'manual', tipo: esEntrada ? TIPO_ENTRADA : TIPO_SALIDA, tipoManual: texto(m.tipo), fecha: m.fecha, fechaRegistro: texto(m.fechaRegistro),
       concepto: texto(m.concepto) || 'Movimiento manual', contraparte: texto(m.contraparte), folio: texto(m.folio),
       entrada: esEntrada ? numero(m.importe) : 0, salida: esEntrada ? 0 : numero(m.importe),
-      manualId: m.id || null, notas: texto(m.notas)
+      manualId: m.id || null, notas: texto(m.notas), formaPago: texto(m.formaPago)
     }));
   });
 

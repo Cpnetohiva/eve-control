@@ -699,7 +699,118 @@ function ivaPagosPeriodo(pagos, desde, hasta, proveedor) {
   }, 0));
 }
 
+// ===== ¿Dónde está el dinero? v2: cobrado, material, gastos, otros y disponible en efectivo y bancos =====
+// Formas de pago que se capturan en los formularios (Gastos, Pagos). El valor guardado es la etiqueta tal cual.
+const FORMAS_PAGO = ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro'];
+
+// 'bancos' SOLO si la forma de pago es transferencia (sin distinguir mayúsculas ni acentos; acepta «transf», «transferencia bancaria»,
+// «SPEI»); cualquier otro valor, vacío o sin campo es 'efectivo'. registro: el documento o el movimiento del Flujo; se lee formaPago y,
+// si no hay, referencia (los cobros de CxC guardan ahí la forma elegida en el modal).
+function clasificarCaja(registro) {
+  const r = registro || {};
+  const valor = String(r.formaPago || r.referencia || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  if (!valor) return 'efectivo';
+  if (/^transf/.test(valor) || /\bspei\b/.test(valor)) return 'bancos';
+  return 'efectivo';
+}
+
+// datos: {
+//   movimientosFlujo: salida de EVE_FLUJO.construirMovimientosFlujo (la misma fuente del Flujo: cobros sin IVA agrupados por claveCobro,
+//     pagos de tickets sin IVA y anticipos de proveedor, gastos sin IVA y movimientos manuales; ya sin revertidos y con formaPago);
+//   recibos, pagos, proveedores (opcionales): para el Uso de anticipo (sin dinero nuevo) por proveedor, del motor de anticipos.
+// }
+// Devuelve { desde, hasta, cobrado, material, gastos, otros, disponible, netoMovimientos }, cada bloque con { total, efectivo, bancos, detalle }.
+// disponible = cobrado − material − gastos + otros, por separado en efectivo y en bancos. El saldo inicial del Flujo no entra.
+function calcularDondeEstaElDinero(desde, hasta, datos) {
+  const d = datos || {};
+  const ini = normalizarFecha(desde);
+  const fin = normalizarFecha(hasta);
+  const enRango = (f) => { const x = normalizarFecha(f); return !!x && (!ini || x >= ini) && (!fin || x <= fin); };
+  const bloque = () => ({ efectivoC: 0, bancosC: 0, detalle: [] });
+  const sumar = (b, m, c) => { if (clasificarCaja(m) === 'bancos') b.bancosC += c; else b.efectivoC += c; };
+  const cobrado = bloque();
+  const material = bloque();
+  const gastos = bloque();
+  const otros = bloque();
+  const cobros = new Map();
+  const proveedores = new Map();
+  const etiquetaForma = (m) => (clasificarCaja(m) === 'bancos' ? 'Transferencia' : (String(m.formaPago || m.referencia || '').trim() || 'Efectivo'));
+
+  (d.movimientosFlujo || []).forEach((m, i) => {
+    if (!m || !enRango(m.fecha) || m.rubro === 'saldo_inicial') return;
+    const entradaC = centavos(m.entrada);
+    const salidaC = centavos(m.salida);
+    if (m.origen === 'cobro') {
+      sumar(cobrado, m, entradaC);
+      const clave = `${m.fecha}|${m.claveCobro || m.grupoPagoId || `suelto_${i}`}`;
+      const g = cobros.get(clave) || { fecha: normalizarFecha(m.fecha), cliente: m.contraparte || '', importeC: 0, formas: new Set() };
+      g.importeC += entradaC;
+      g.formas.add(etiquetaForma(m));
+      cobros.set(clave, g);
+    } else if (m.origen === 'pago' || m.origen === 'anticipo') {
+      sumar(material, m, salidaC);
+      const n = normalizarNombre(m.contraparte);
+      const p = proveedores.get(n) || { proveedor: n, pagoTicketsC: 0, quedoAnticipoC: 0, efectivoC: 0, bancosC: 0 };
+      if (m.origen === 'anticipo') p.quedoAnticipoC += salidaC; else p.pagoTicketsC += salidaC;
+      if (clasificarCaja(m) === 'bancos') p.bancosC += salidaC; else p.efectivoC += salidaC;
+      proveedores.set(n, p);
+    } else if (m.origen === 'gasto') {
+      sumar(gastos, m, salidaC);
+      gastos.detalle.push({ fecha: normalizarFecha(m.fecha), concepto: m.concepto || '', beneficiario: m.contraparte || '', importe: pesos(salidaC), caja: clasificarCaja(m), formaPago: etiquetaForma(m) });
+    } else if (m.origen === 'manual') {
+      sumar(otros, m, entradaC - salidaC);
+      otros.detalle.push({ fecha: normalizarFecha(m.fecha), tipo: m.tipoManual || '', concepto: m.concepto || '', contraparte: m.contraparte || '', importe: pesos(entradaC - salidaC), caja: clasificarCaja(m) });
+    }
+  });
+
+  // Uso de anticipo (sin dinero nuevo) por proveedor: informativo, no suma (motor de anticipos, movimientos negativos de saldo a favor).
+  const usoPorProveedor = new Map();
+  if (d.proveedores) {
+    const r = calcularAnticiposProveedor({ recibos: d.recibos || [], pagos: d.pagos || [], proveedores: d.proveedores, desde: ini, hasta: fin });
+    r.porProveedor.forEach((p) => { if (centavos(p.totales.usoAnticipo) > 0) usoPorProveedor.set(p.proveedor, centavos(p.totales.usoAnticipo)); });
+  }
+  usoPorProveedor.forEach((c, n) => { if (!proveedores.has(n)) proveedores.set(n, { proveedor: n, pagoTicketsC: 0, quedoAnticipoC: 0, efectivoC: 0, bancosC: 0 }); });
+
+  const ordenFecha = (a, b) => (a.fecha === b.fecha ? 0 : (a.fecha < b.fecha ? -1 : 1));
+  cobrado.detalle = Array.from(cobros.values()).sort(ordenFecha)
+    .map((g) => ({ fecha: g.fecha, cliente: g.cliente, importe: pesos(g.importeC), formaPago: Array.from(g.formas).join(' + ') }));
+  material.detalle = Array.from(proveedores.values())
+    .map((p) => ({
+      proveedor: p.proveedor, pagoTickets: pesos(p.pagoTicketsC), quedoAnticipo: pesos(p.quedoAnticipoC),
+      dineroEntregado: pesos(p.pagoTicketsC + p.quedoAnticipoC), efectivo: pesos(p.efectivoC), bancos: pesos(p.bancosC),
+      usoAnticipo: pesos(usoPorProveedor.get(p.proveedor) || 0)
+    }))
+    .sort((a, b) => centavos(b.dineroEntregado) - centavos(a.dineroEntregado) || a.proveedor.localeCompare(b.proveedor));
+  gastos.detalle.sort(ordenFecha);
+  otros.detalle.sort(ordenFecha);
+
+  const cerrar = (b) => ({ total: pesos(b.efectivoC + b.bancosC), efectivo: pesos(b.efectivoC), bancos: pesos(b.bancosC), detalle: b.detalle });
+  const dispEfC = cobrado.efectivoC - material.efectivoC - gastos.efectivoC + otros.efectivoC;
+  const dispBaC = cobrado.bancosC - material.bancosC - gastos.bancosC + otros.bancosC;
+  const usoTotalC = Array.from(usoPorProveedor.values()).reduce((s, c) => s + c, 0);
+  return {
+    desde: ini,
+    hasta: fin,
+    cobrado: cerrar(cobrado),
+    material: { ...cerrar(material), usoAnticipo: pesos(usoTotalC) },
+    gastos: cerrar(gastos),
+    otros: cerrar(otros),
+    disponible: { total: pesos(dispEfC + dispBaC), efectivo: pesos(dispEfC), bancos: pesos(dispBaC), hayNegativo: dispEfC < 0 || dispBaC < 0 }
+  };
+}
+
+// Disponible del reporte contra el neto del Flujo (EVE_FLUJO.calcularTotalesFlujo de los mismos movimientos y fechas). Cualquier centavo
+// de diferencia se muestra.
+function compararDisponibleConFlujo(disponibleTotal, netoFlujo) {
+  const diferenciaC = centavos(disponibleTotal) - centavos(netoFlujo);
+  return { disponible: pesos(centavos(disponibleTotal)), netoFlujo: pesos(centavos(netoFlujo)), diferencia: pesos(diferenciaC), cuadra: diferenciaC === 0 };
+}
+
 window.EVE_ANTICIPOS = {
+  FORMAS_PAGO,
+  clasificarCaja,
+  calcularDondeEstaElDinero,
+  compararDisponibleConFlujo,
   FECHA_FORMATO_NUEVO,
   PERIODOS,
   PALABRAS_PROHIBIDAS_ESTADO,

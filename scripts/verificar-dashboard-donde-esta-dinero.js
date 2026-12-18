@@ -66,7 +66,7 @@ async function paginaEVE(browser, datos) {
     window.firebase = { initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; } };
     window.EVE_MODULES = {};
   });
-  for (const s of ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/flujo.js', 'js/donde-esta-dinero.js']) {
+  for (const s of ['js/config.js', 'js/utils.js', 'js/ordenar-tabla.js', 'js/anticipos-proveedor.js', 'js/cobros-agrupados.js', 'js/flujo.js', 'js/donde-esta-dinero.js']) {
     await page.addScriptTag({ path: path.join(RAIZ, s) });
   }
   await page.evaluate(({ datos, hoy }) => {
@@ -74,7 +74,8 @@ async function paginaEVE(browser, datos) {
     // Igual que auth.js al cargar: alias unificados y documentos de proveedor fusionados.
     window.unificarProveedorEnRegistros(datos.pagos);
     window.unificarProveedorEnRegistros(datos.recibos);
-    window.EVE = { registrosPagos: datos.pagos, proveedores: window.fusionarProveedoresDuplicados(datos.proveedores), flujoMovimientos: [] };
+    window.EVE = { registrosPagos: datos.pagos, proveedores: window.fusionarProveedoresDuplicados(datos.proveedores), flujoMovimientos: datos.flujo || [],
+      cobros: datos.cobros || [], gastos: datos.gastos || [], cuentasPorCobrar: [], ventas: [] };
     window.__recibos = datos.recibos;
   }, { datos, hoy: HOY });
   return page;
@@ -88,11 +89,13 @@ async function paginaDashboard(browser, datos) {
   await page.evaluate(() => {
     window.firebase = { apps: [], initializeApp() {}, firestore() { return { enablePersistence() { return Promise.resolve(); } }; } };
   });
+  // Los <script> en línea del encabezado del dashboard (p. ej. el que crea window.EVE_MODULES antes de flujo.js).
+  for (const m of html.slice(0, html.indexOf('</head>')).matchAll(/<script>([^<]*)<\/script>/g)) await page.addScriptTag({ content: m[1] });
   // Las dos rutas de <script src> del dashboard, resueltas desde su carpeta.
   const rutas = Array.from(html.matchAll(/<script src="(\.\.\/eve-control-v2\/js\/[^"]+)"><\/script>/g)).map((m) => path.resolve(path.dirname(HTML_RUTA), m[1]));
   for (const ruta of rutas) await page.addScriptTag({ path: ruta });
   const ayudantes = ['const num = ', 'const fmt$2 = ', 'const esc = ', 'const $ = '].map(lineaQueEmpieza).join('\n');
-  await page.addScriptTag({ content: `${ayudantes}\nconst HOY = ${JSON.stringify(HOY)};\nlet DB = null;\n${bloqueDondeDinero()}\nwindow.__dash = { dedCalcular, rDondeDinero, fijarDB: (d) => { DB = d; }, filtros: (f) => { DED_FILTROS = f; } };` });
+  await page.addScriptTag({ content: `${ayudantes}\nconst HOY = ${JSON.stringify(HOY)};\nlet DB = null;\n${bloqueDondeDinero()}\nwindow.__dash = { dedCalcular, dedV2, rDondeDinero, fijarDB: (d) => { DB = d; }, filtros: (f) => { DED_FILTROS = f; } };` });
   await page.evaluate((d) => window.__dash.fijarDB(d), datos);
   page.errores = errores;
   page.rutas = rutas;
@@ -117,7 +120,7 @@ const resumen = (r) => ({
 
 caso('el dashboard incluye el motor y config.js de EVE Control (no los copia) y lee recibos_pago', async () => {
   const rutas = Array.from(html.matchAll(/<script src="(\.\.\/eve-control-v2\/js\/[^"]+)"><\/script>/g)).map((m) => m[1]);
-  igual(rutas, ['../eve-control-v2/js/config.js', '../eve-control-v2/js/anticipos-proveedor.js'], 'scripts incluidos');
+  igual(rutas, ['../eve-control-v2/js/config.js', '../eve-control-v2/js/anticipos-proveedor.js', '../eve-control-v2/js/utils.js', '../eve-control-v2/js/cobros-agrupados.js', '../eve-control-v2/js/flujo.js'], 'scripts incluidos');
   rutas.forEach((r) => afirmar(fs.existsSync(path.resolve(path.dirname(HTML_RUTA), r)), `existe ${r}`));
   afirmar(!/function (calcularAnticiposProveedor|dondeEstaElDinero|estadoCuentaProveedor|anticipoMasAntiguoSinSurtir)\b/.test(html), 'el dashboard no copia funciones del motor');
   afirmar(/recibos:'recibos_pago'/.test(html), 'COLS incluye recibos_pago');
@@ -133,6 +136,37 @@ caso('cifras idénticas a EVE Control en todos los periodos (con alias y documen
     const b = await dash.evaluate((filtros) => window.__dash.dedCalcular(DB, filtros, HOY), f);
     igual(resumen(b), resumen(a), `periodo ${f.periodo} ${f.desde}`);
   }
+  igual(dash.errores, [], 'errores en el dashboard');
+});
+
+// v2: cobros, gastos y movimientos manuales (con formas de pago) para comparar cobrado, gastos, otros y disponible.
+function datosV2() {
+  const e = datosCrudos();
+  e.cobros = [
+    { id: 'c1', cliente: 'ACME', pagado: 60000, iva: 0, fecha: '2026-12-09', referencia: 'Efectivo', grupoPagoId: 'gc1', origen: 'cxc_cobro_general' },
+    { id: 'c2', cliente: 'ACME', pagado: 46400, iva: 6400, fecha: '2026-12-10', referencia: 'Transferencia', grupoPagoId: 'gc2', origen: 'cxc_cobro_general' },
+    { id: 'c3', cliente: 'BETA', pagado: 500, fecha: '2026-12-10', referencia: 'Efectivo', revertido: true }
+  ];
+  e.gastos = [{ id: 'g1', concepto: 'Renta', beneficiario: 'X', montoBase: 16000, iva: 0, fecha: '2026-12-11', formaPago: 'Transferencia' }, { id: 'g2', concepto: 'Diésel', montoBase: 4000, fecha: '2026-12-11' }];
+  e.flujo = [{ id: 'm0', tipo: 'Saldo inicial', importe: 90000, fecha: '2026-12-01' }, { id: 'm1', tipo: 'Aportación o préstamo', importe: 2500, fecha: '2026-12-12' }];
+  e.recibos.forEach((r, i) => { if (i % 2) r.formaPago = 'transferencia'; });
+  return e;
+}
+const resumenV2 = (v) => ({ cobrado: v.cobrado, material: v.material, gastos: v.gastos, otros: v.otros, disponible: v.disponible, flujo: v.flujo });
+
+caso('v2: cobrado, material, gastos, otros y disponible (efectivo / bancos) idénticos a EVE Control en todos los periodos', async (browser) => {
+  const eve = await paginaEVE(browser, datosV2());
+  const dash = await paginaDashboard(browser, datosV2());
+  for (const f of PERIODOS) {
+    const a = await eve.evaluate((filtros) => window.EVE_DONDE_DINERO.calcularReporte(window.__recibos, filtros).v2, f);
+    const b = await dash.evaluate((filtros) => { const r = window.__dash.dedCalcular(DB, filtros, HOY); return window.__dash.dedV2(DB, { desde: r.desde, hasta: r.hasta }); }, f);
+    igual(resumenV2(b), resumenV2(a), `periodo ${f.periodo} ${f.desde}`);
+    afirmar(a.flujo.cuadra, `disponible = neto del Flujo (${f.periodo} ${f.desde})`);
+  }
+  const dic = await dash.evaluate(() => { window.__dash.filtros({ periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' }); window.__dash.rDondeDinero();
+    return { cajas: document.getElementById('ded2Cajas').textContent, neto: document.getElementById('ded2Neto').textContent, renglones: Array.from(document.querySelectorAll('#ded2 summary b')).map((b) => b.textContent) }; });
+  igual(dic.renglones, ['Se cobró', 'Se pagó material', 'Se pagaron gastos', 'Otros movimientos', 'Dinero disponible'], 'renglones en el dashboard');
+  afirmar(dic.neto.includes('coincide con el neto del Flujo'), `comprobación: ${dic.neto}`);
   igual(dash.errores, [], 'errores en el dashboard');
 });
 
