@@ -338,6 +338,97 @@ caso('Motivo obligatorio, precio con un decimal y cuenta sin pagos → edición 
   await page.close();
 });
 
+// ── Anticipo de un pago: solo se revierte con la operación completa (CxP > Historial de saldo a favor) ──
+const tablaSaldo = (page) => page.evaluate(() => {
+  const prov = window.EVE.proveedores.find((p) => p.nombre === 'NOYOLA');
+  const nodo = window.EVE_CXP.crearTablaSaldoAFavor('NOYOLA', prov.saldoAFavor);
+  document.getElementById('main-content').innerHTML = '';
+  document.getElementById('main-content').appendChild(nodo);
+});
+const revertirMov = (page, grupo) => page.evaluate((g) => window.EVE_CXP.revertirMovimientoSaldoAFavorSiExiste('NOYOLA', g, 'x', 'Neto')
+  .then(() => null, (e) => e.message), grupo);
+
+caso('Anticipo de un pago (con grupoPagoId y pagos): sin botón Revertir, con el aviso; la función rechaza sin escribir; Revertir operación sí lo quita', async (browser) => {
+  const page = await pagina(browser, escenarioNoyola());
+  await tablaSaldo(page);
+  igual(await page.$$eval('#main-content button', (b) => b.length), 0, 'sin botón Revertir');
+  igual(await page.$eval('.cxp-anticipo-de-operacion', (n) => n.textContent), 'Para quitarlo, revierte el pago completo desde Recibos de pago o CxP > Pagos por día.', 'aviso');
+  const antes = await tablas(page);
+  igual(await revertirMov(page, G), 'Para quitarlo, revierte el pago completo desde Recibos de pago o CxP > Pagos por día.', 'la función rechaza');
+  igual(await tablas(page), antes, 'la base no cambió');
+  // La única vía: revertir la operación completa (no pasa por el candado).
+  await page.evaluate((g) => window.EVE_REVERTIR_OPERACION.revertirOperacion(g, 'Pago capturado mal'), G);
+  const t = await tablas(page);
+  igual([t.proveedores.NOYOLA.saldoAFavor[0].revertido, t.pagos['p-ant'].revertido, t.recibos_pago.r1712.revertido], [true, true, true], 'la operación completa quita el anticipo');
+  igual((await estado(page)).cuadra, true, 'cuadra');
+  igual(page.errores, [], 'errores de JS');
+  await page.close();
+});
+
+caso('Anticipo con grupoPagoId sin pagos pero con recibo en recibos_pago: al intentar revertir se rechaza sin escribir y el botón se cambia por el aviso', async (browser) => {
+  const esc = escenarioNoyola();
+  esc.pagos = esc.pagos.filter((p) => p.grupoPagoId !== G);
+  const page = await pagina(browser, esc);
+  const antes = await tablas(page);
+  afirmar((await revertirMov(page, G) || '').includes('revierte el pago completo'), 'la función rechaza');
+  igual(await tablas(page), antes, 'la base no cambió');
+  await page.evaluate(() => { window.prompt = () => 'x'; });
+  await tablaSaldo(page);
+  await page.click('#main-content button');
+  await page.waitForSelector('.cxp-anticipo-de-operacion');
+  igual(await page.$$eval('#main-content button', (b) => b.length), 0, 'el botón se cambia por el aviso');
+  igual(await tablas(page), antes, 'la base sigue sin cambios');
+  await page.close();
+});
+
+caso('Anticipo antiguo sin grupoPagoId: se revierte si no se ha consumido y se bloquea si ya se consumió', async (browser) => {
+  const esc = escenarioNoyola();
+  esc.proveedores[0].saldoAFavor.push({ monto: 500, fecha: '2026-11-20', motivo: 'Anticipo capturado a mano', revertido: false });
+  const page = await pagina(browser, esc);
+  await page.evaluate(() => { window.prompt = () => 'Capturado dos veces'; });
+  await tablaSaldo(page);
+  igual(await page.$$eval('.btn-revertir-anticipo-antiguo', (b) => b.length), 1, 'botón Revertir en el anticipo antiguo');
+  await page.click('.btn-revertir-anticipo-antiguo');
+  await page.waitForTimeout(100);
+  const mov = (await tablas(page)).proveedores.NOYOLA.saldoAFavor[1];
+  igual([mov.revertido, mov.revertidoMotivo, mov.revertidoPor], [true, 'Capturado dos veces', 'neto'], 'anticipo antiguo revertido');
+  await page.close();
+
+  // Consumido: un uso posterior deja el saldo a favor por debajo de su monto.
+  const esc2 = escenarioNoyola();
+  esc2.proveedores[0].saldoAFavor = [
+    { monto: 500, fecha: '2026-11-20', motivo: 'Anticipo capturado a mano', revertido: false },
+    { monto: -400, fecha: '2026-11-25', motivo: 'Aplicado a CxP del ticket 1700', grupoPagoId: 'gUso', revertido: false }
+  ];
+  esc2.pagos = esc2.pagos.filter((p) => p.origen !== 'anticipo');
+  const page2 = await pagina(browser, esc2);
+  const antes = await tablas(page2);
+  const error = await page2.evaluate(() => {
+    const prov = window.EVE.proveedores.find((p) => p.nombre === 'NOYOLA');
+    return window.EVE_CXP.revertirAnticipoSinGrupo('NOYOLA', prov.saldoAFavor[0], 'x', 'Neto').then(() => null, (e) => e.message);
+  });
+  afirmar(error && error.includes('ya fue aplicado'), `rechazo por consumido: ${error}`);
+  igual(await tablas(page2), antes, 'la base no cambió');
+  igual(page2.errores, [], 'errores de JS');
+  await page2.close();
+});
+
+caso('Uso de anticipo (movimiento negativo): se sigue revirtiendo y regresa al saldo a favor', async (browser) => {
+  const esc = escenarioNoyola();
+  // El 1861 se pagó con 2,000 de saldo a favor (uso de anticipo, sin documento en pagos) + el resto del pago del 17/12.
+  const c1861 = esc.cuentas_por_pagar.find((c) => c.id === 'c1861');
+  c1861.abonos = [abono('ab-1861-uso', 2000, '2026-12-18', 'gUso'), abono('ab-1861', 4960, '2026-12-17', G)];
+  esc.proveedores[0].saldoAFavor.push({ monto: -2000, fecha: '2026-12-18', motivo: 'Aplicado manualmente a CxP del ticket 1861', grupoPagoId: 'gUso', revertido: false });
+  const page = await pagina(browser, esc);
+  await page.evaluate(() => window.EVE_CXP.revertirAbono('c1861', 'ab-1861-uso', 'Se aplicó de más', 'Neto'));
+  const t = await tablas(page);
+  igual(t.proveedores.NOYOLA.saldoAFavor.map((m) => [m.monto, !!m.revertido]), [[12382, false], [-2000, true]], 'el uso se revierte');
+  igual([t.cuentas_por_pagar.c1861.pagado, t.cuentas_por_pagar.c1861.saldo], [4960, 2000], 'la cuenta recupera su saldo');
+  igual(Object.values(t.pagos).every((p) => !p.revertido), true, 'ningún pago revertido');
+  igual(page.errores, [], 'errores de JS');
+  await page.close();
+});
+
 (async () => {
   let fallos = 0;
   const browser = await chromium.launch();

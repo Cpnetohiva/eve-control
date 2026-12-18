@@ -160,33 +160,29 @@ caso('Reversión por abono de un pago en efectivo: el monto regresa al saldo a f
   igual([w.EVE.cuentasPorPagar[0].saldo, w.EVE.cuentasPorPagar[0].abonos.length], [1000, 0], 'la cuenta vuelve a su saldo');
 });
 
-caso('Reversión desde la tabla de saldo a favor: el anticipo se marca revertido junto con el movimiento (por grupoPagoId)', async () => {
+// Regla desde 2026-12-18: un anticipo que salió de un pago (con grupoPagoId y documentos en pagos o recibo) no se revierte suelto desde la
+// tabla de saldo a favor; solo con «Revertir» de la operación completa (js/revertir-operacion.js).
+caso('Tabla de saldo a favor: el anticipo de un pago general no se revierte suelto (la función rechaza sin escribir)', async () => {
   const w = crearContexto({ cuentas: [] });
   await w.EVE_CXP.registrarPagoGeneral('PROV A', 500, '2026-10-06', 'Efectivo', 'admin1');
   const movimiento = w.EVE.proveedores[0].saldoAFavor[0];
-  // Misma secuencia que el botón Revertir de la tabla (cxp.js, crearTablaSaldoAFavor).
-  await w.EVE_CXP.revertirMovimientoSaldoAFavorSiExiste('PROV A', movimiento.grupoPagoId, 'duplicado', 'admin1');
-  await w.EVE_CXP.revertirPagosSiExiste(movimiento.grupoPagoId, null, 'duplicado');
-  igual(w.EVE.proveedores[0].saldoAFavor[0].revertido, true, 'movimiento revertido');
-  igual(anticipos(w).map((p) => [p.revertido, p.revertidoMotivo]), [[true, 'duplicado']], 'anticipo revertido');
+  const antes = JSON.stringify([w.__guardados, w.EVE.proveedores]);
+  await rechaza(w.EVE_CXP.revertirMovimientoSaldoAFavorSiExiste('PROV A', movimiento.grupoPagoId, 'duplicado', 'admin1'), 'revierte el pago completo', 'anticipo de operación');
+  igual(JSON.stringify([w.__guardados, w.EVE.proveedores]), antes, 'no se escribió nada');
+  igual(anticipos(w).map((p) => !!p.revertido), [false], 'el anticipo sigue vigente');
   const fuente = leer('js/cxp.js');
-  const tabla = fuente.slice(fuente.indexOf('function crearTablaSaldoAFavor'), fuente.indexOf('function crearTablaSaldoAFavor') + 2600);
-  afirmar(tabla.includes('revertirMovimientoSaldoAFavorSiExiste(nombreProveedor, m.grupoPagoId') && tabla.includes('revertirPagosSiExiste(m.grupoPagoId'), 'el botón de la tabla usa esas dos funciones con el grupoPagoId del movimiento');
+  const tabla = fuente.slice(fuente.indexOf('function crearTablaSaldoAFavor'), fuente.indexOf('function crearTablaSaldoAFavor') + 6000);
+  afirmar(tabla.includes('anticipoTienePagosEnMemoria(m)') && tabla.includes('MENSAJE_ANTICIPO_DE_OPERACION'), 'la tabla muestra el aviso en lugar del botón');
 });
 
-caso('Revertir SOLO el saldo a favor (tabla): el anticipo se revierte y el pago del ticket sigue vigente junto con su abono', async () => {
+caso('Pago general con ticket y sobrante: el anticipo no se revierte suelto; el pago del ticket y su abono siguen vigentes', async () => {
   const w = crearContexto({ cuentas: [cuenta()] });
   await w.EVE_CXP.registrarPagoGeneral('PROV A', 1300, '2026-10-06', 'Efectivo', 'admin1');
   const movimiento = w.EVE.proveedores[0].saldoAFavor[0];
-  // Misma secuencia que el botón Revertir de la tabla (cxp.js, crearTablaSaldoAFavor): ticket null.
-  await w.EVE_CXP.revertirMovimientoSaldoAFavorSiExiste('PROV A', movimiento.grupoPagoId, 'duplicado', 'admin1');
-  await w.EVE_CXP.revertirPagosSiExiste(movimiento.grupoPagoId, null, 'duplicado');
-  igual(w.__guardados.pagos.map((p) => [p.origen, !!p.revertido]), [['cxp_pago_general', false], ['anticipo', true]], 'solo el anticipo queda revertido');
+  await rechaza(w.EVE_CXP.revertirMovimientoSaldoAFavorSiExiste('PROV A', movimiento.grupoPagoId, 'duplicado', 'admin1'), 'revierte el pago completo', 'anticipo de operación');
+  igual(w.__guardados.pagos.map((p) => [p.origen, !!p.revertido]), [['cxp_pago_general', false], ['anticipo', false]], 'nada revertido');
   igual([w.EVE.cuentasPorPagar[0].abonos.length, w.EVE.cuentasPorPagar[0].pagado], [1, 1000], 'el abono de CxP sigue activo');
-  igual(w.EVE_FLUJO.construirMovimientosFlujo({ pagos: w.EVE.registrosPagos }).map((m) => [m.concepto, m.salida]), [['Pago a proveedor', 1000]], 'en el flujo sigue la salida del ticket y sale el anticipo');
-  const fuente = leer('js/cxp.js');
-  const tabla = fuente.slice(fuente.indexOf('function crearTablaSaldoAFavor'), fuente.indexOf('function crearTablaSaldoAFavor') + 2800);
-  afirmar(tabla.includes('revertirPagosSiExiste(m.grupoPagoId, null,'), 'la tabla pasa ticket null (solo anticipos)');
+  igual(w.EVE_FLUJO.calcularTotalesFlujo(w.EVE_FLUJO.construirMovimientosFlujo({ pagos: w.EVE.registrosPagos })).salidas, 1300, 'el flujo no cambia');
 });
 
 caso('Revertir un abono con ticket (reversión por abono) sigue marcando el pago de ese ticket; null no marca pagos de tickets', async () => {
@@ -219,7 +215,7 @@ caso('Fila "Aplicado automáticamente" (monto negativo): la tabla no ofrece reve
   igual(negativo.revertido, true, 'el movimiento negativo se revierte con su abono');
   igual(w.EVE_CXP.totalSaldoAFavor(w.EVE.proveedores[0].saldoAFavor), 300, 'el saldo a favor vuelve a estar disponible');
   const fuente = leer('js/cxp.js');
-  const tabla = fuente.slice(fuente.indexOf('function crearTablaSaldoAFavor'), fuente.indexOf('function crearTablaSaldoAFavor') + 2800);
+  const tabla = fuente.slice(fuente.indexOf('function crearTablaSaldoAFavor'), fuente.indexOf('function crearTablaSaldoAFavor') + 6000);
   afirmar(/if \(!m\.revertido && m\.monto > 0 && m\.grupoPagoId/.test(tabla), 'el botón Revertir de la tabla solo existe para movimientos positivos');
 });
 

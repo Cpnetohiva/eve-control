@@ -401,6 +401,28 @@ async function guardarSaldoAFavor(nombreProveedor, movimiento) {
   actualizarProveedorEnMemoria(nombreProveedor, movimientos);
 }
 
+// Un anticipo que salió de un pago (movimiento positivo con grupoPagoId cuyo grupo tiene documentos en pagos o un recibo en recibos_pago)
+// solo se quita revirtiendo la operación completa (EVE_REVERTIR_OPERACION, js/revertir-operacion.js), que escribe sus marcas en su propia
+// transacción y NO pasa por revertirMovimientoSaldoAFavorSiExiste ni por este candado.
+const MENSAJE_ANTICIPO_DE_OPERACION = 'Para quitarlo, revierte el pago completo desde Recibos de pago o CxP > Pagos por día.';
+
+function esAnticipoConGrupo(m) {
+  return !!(m && !m.revertido && m.grupoPagoId && (Number(m.monto) || 0) > 0 && !esMovimientoAjusteCxP(m));
+}
+
+// Síncrono, con lo que hay en memoria (documentos de pagos del grupo). Lo usa la interfaz para no mostrar el botón.
+function anticipoTienePagosEnMemoria(m) {
+  return esAnticipoConGrupo(m) && (window.EVE.registrosPagos || []).some((p) => p && p.grupoPagoId === m.grupoPagoId);
+}
+
+// Completo: pagos en memoria o, si no hay, un recibo del grupo en recibos_pago (no está en memoria; se consulta).
+async function esAnticipoDeOperacion(m) {
+  if (!esAnticipoConGrupo(m)) return false;
+  if (anticipoTienePagosEnMemoria(m)) return true;
+  const snapshot = await window.db.collection('recibos_pago').where('grupoPagoId', '==', m.grupoPagoId).get();
+  return !snapshot.empty;
+}
+
 async function revertirMovimientoSaldoAFavorSiExiste(nombreProveedor, grupoPagoId, motivo, revertidoPor) {
   if (!grupoPagoId) return;
   const proveedorActual = window.EVE.proveedores.find((p) => p.nombre === nombreProveedor);
@@ -408,6 +430,7 @@ async function revertirMovimientoSaldoAFavorSiExiste(nombreProveedor, grupoPagoI
   // Los ajustes de aplicación (ajuste-ticket / reversion-aplicacion) comparten grupoPagoId pero no son el anticipo ni el uso del grupo.
   const indice = movimientos.findIndex((m) => m.grupoPagoId === grupoPagoId && !m.revertido && !esMovimientoAjusteCxP(m));
   if (indice === -1) return;
+  if (await esAnticipoDeOperacion(movimientos[indice])) throw new Error(MENSAJE_ANTICIPO_DE_OPERACION);
   const movimientosActualizados = movimientos.map((m, i) => (i === indice ? {
     ...m,
     revertido: true,
@@ -428,11 +451,43 @@ function validarAnticipoNoConsumido(nombreProveedor, grupoPagoId) {
   if (!grupoPagoId) return;
   const proveedorActual = window.EVE.proveedores.find((p) => p.nombre === nombreProveedor);
   const movimiento = movimientosSaldoAFavor(proveedorActual).find((m) => m.grupoPagoId === grupoPagoId && !m.revertido && !esMovimientoAjusteCxP(m));
+  validarMovimientoNoConsumido(proveedorActual, movimiento);
+}
+
+// Un anticipo (positivo) no se revierte si el saldo a favor vigente ya no lo cubre: quedaría negativo.
+function validarMovimientoNoConsumido(proveedorActual, movimiento) {
   if (!movimiento) return;
   const monto = Number(movimiento.monto) || 0;
-  if (monto > 0 && totalSaldoAFavor(proveedorActual.saldoAFavor) < monto - 0.01) {
+  if (monto > 0 && totalSaldoAFavor(proveedorActual && proveedorActual.saldoAFavor) < monto - 0.01) {
     throw new Error('Este anticipo ya fue aplicado a otra cuenta. Revierte primero ese abono y vuelve a intentar.');
   }
+}
+
+// Anticipo antiguo SIN grupoPagoId (capturado a mano o importado): se revierte suelto, solo si no se ha consumido. movimiento: el
+// objeto del arreglo saldoAFavor en memoria (se ubica por identidad; si no, por fecha, monto y motivo).
+async function revertirAnticipoSinGrupo(nombreProveedor, movimiento, motivo, revertidoPor) {
+  const proveedorActual = window.EVE.proveedores.find((p) => p.nombre === nombreProveedor);
+  const movimientos = movimientosSaldoAFavor(proveedorActual);
+  let indice = movimientos.indexOf(movimiento);
+  if (indice === -1) {
+    indice = movimientos.findIndex((m) => m && !m.revertido && !m.grupoPagoId && m.fecha === movimiento.fecha
+      && Number(m.monto) === Number(movimiento.monto) && (m.motivo || '') === (movimiento.motivo || ''));
+  }
+  const actual = movimientos[indice];
+  if (!actual || actual.revertido) throw new Error('Ese movimiento ya no está vigente. Recarga la página.');
+  if (actual.grupoPagoId || esMovimientoAjusteCxP(actual) || !((Number(actual.monto) || 0) > 0)) {
+    throw new Error('Solo un anticipo antiguo sin identificador de pago se revierte desde aquí.');
+  }
+  validarMovimientoNoConsumido(proveedorActual, actual);
+  const fecha = new Date().toISOString();
+  const movimientosActualizados = movimientos.map((m, i) => (i === indice ? {
+    ...m, revertido: true, revertidoMotivo: motivo || null, revertidoPor: revertidoPor || null, fechaReversion: fecha
+  } : m));
+  await window.db.collection('proveedores').doc((proveedorActual && proveedorActual.id) || nombreProveedor).set({
+    saldoAFavor: movimientosActualizados,
+    ultimaActualizacion: fecha
+  }, { merge: true });
+  actualizarProveedorEnMemoria(nombreProveedor, movimientosActualizados);
 }
 
 let ultimoAvisoPrecioDeCache = 0;
@@ -1841,6 +1896,11 @@ Object.assign(window.EVE_CXP, {
   aplicarSaldoAFavorACuentas,
   deseleccionarProveedor: deseleccionarProveedorCxP,
   revertirMovimientoSaldoAFavorSiExiste,
+  esAnticipoDeOperacion,
+  revertirAnticipoSinGrupo,
+  crearTablaSaldoAFavor,
+  validarAnticipoNoConsumido,
+  MENSAJE_ANTICIPO_DE_OPERACION,
   revertirPagosSiExiste,
   ajustarPrecioCxP,
   editarMaterialCxP,
@@ -2781,7 +2841,39 @@ function crearTablaSaldoAFavor(nombreProveedor, movimientos) {
       fila.appendChild(celdaEstado);
       const celdaAccion = document.createElement('td');
       // Un ajuste de aplicación (ajuste-ticket / reversion-aplicacion) no se revierte aquí: es dinero que sí salió en su pago.
-      if (!m.revertido && m.monto > 0 && m.grupoPagoId && !esMovimientoAjusteCxP(m) && window.puedeEscribir('cxp')) {
+      // Un anticipo que salió de un pago solo se quita con la operación completa (texto en lugar del botón).
+      const avisoOperacion = () => {
+        celdaAccion.innerHTML = '';
+        const aviso = document.createElement('span');
+        aviso.className = 'cxp-anticipo-de-operacion';
+        aviso.style.cssText = 'font-size:0.85rem;color:var(--gris-texto,#555)';
+        aviso.textContent = MENSAJE_ANTICIPO_DE_OPERACION;
+        celdaAccion.appendChild(aviso);
+      };
+      if (anticipoTienePagosEnMemoria(m)) {
+        avisoOperacion();
+      } else if (!m.revertido && m.monto > 0 && !m.grupoPagoId && !esMovimientoAjusteCxP(m) && window.puedeEscribir('cxp')) {
+        // Anticipo antiguo sin grupoPagoId: se revierte suelto, solo si no se ha consumido.
+        const btnRevertirAntiguo = document.createElement('button');
+        btnRevertirAntiguo.className = 'btn-secondary btn-revertir-anticipo-antiguo';
+        btnRevertirAntiguo.textContent = 'Revertir';
+        btnRevertirAntiguo.addEventListener('click', async () => {
+          const motivo = window.prompt('Motivo de la reversión (obligatorio):');
+          if (motivo === null || !motivo.trim()) return;
+          btnRevertirAntiguo.disabled = true;
+          try {
+            await revertirAnticipoSinGrupo(nombreProveedor, m, motivo.trim(), usuarioActual());
+            window.showSuccess('Anticipo revertido');
+            renderizarVistaActiva();
+          } catch (error) {
+            window.showError(error.message);
+            btnRevertirAntiguo.disabled = false;
+          }
+        });
+        celdaAccion.appendChild(btnRevertirAntiguo);
+      } else if (!m.revertido && m.monto > 0 && m.grupoPagoId && !esMovimientoAjusteCxP(m) && window.puedeEscribir('cxp')) {
+        // Sin pagos en memoria se muestra el botón sin leer Firestore al pintar (el historial no hace lecturas). Si al revertir resulta
+        // que el grupo tiene recibo en recibos_pago, la función lo rechaza con el aviso y el botón se cambia por ese texto.
         const btnRevertir = document.createElement('button');
         btnRevertir.className = 'btn-secondary';
         btnRevertir.textContent = 'Revertir';
@@ -2798,7 +2890,8 @@ function crearTablaSaldoAFavor(nombreProveedor, movimientos) {
             renderizarVistaActiva();
           } catch (error) {
             window.showError(error.message);
-            btnRevertir.disabled = false;
+            if (error.message === MENSAJE_ANTICIPO_DE_OPERACION) avisoOperacion();
+            else btnRevertir.disabled = false;
           }
         });
         celdaAccion.appendChild(btnRevertir);
