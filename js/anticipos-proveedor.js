@@ -59,7 +59,17 @@ function enRango(fecha, desde, hasta) {
 // pagoTicketsC, quedoAnticipoC, numTickets, formaPago, revertido, recibo (el documento original si existe) }.
 // incluirPagosSueltos: también los pagos SIN grupoPagoId (pagos manuales antiguos o capturados en Pagos), uno por documento, origen
 // 'pago_suelto'. Son dinero entregado igual que un recibo; los reportes de Fase 2 los incluyen para cuadrar con Flujo y con CxP.
-function construirRecibosBase(recibos, pagos, incluirPagosSueltos) {
+// Partes revertidas: el recibo es historial y no se toca, pero su dinero descuenta lo que se revirtió del mismo grupoPagoId:
+//  - Pago tickets: los pagos de ticket (origen distinto de 'anticipo') marcados revertido.
+//  - Quedó de anticipo: los pagos origen 'anticipo' revertidos; si el grupo no tiene registro de anticipo en pagos, los movimientos
+//    positivos de saldoAFavor revertidos (proveedores). Nunca se descuenta dos veces ni por debajo de cero.
+// Si todo el recibo quedó revertido (todos sus pagos), no cuenta (revertido: true).
+function construirRecibosBase(recibos, pagos, incluirPagosSueltos, proveedores) {
+  const saldoRevertidoPorGrupo = new Map();
+  (proveedores || []).forEach((p) => (p && Array.isArray(p.saldoAFavor) ? p.saldoAFavor : []).forEach((m) => {
+    if (!m || !m.revertido || !m.grupoPagoId || centavos(m.monto) <= 0) return;
+    saldoRevertidoPorGrupo.set(m.grupoPagoId, (saldoRevertidoPorGrupo.get(m.grupoPagoId) || 0) + centavos(m.monto));
+  }));
   const pagosPorGrupo = new Map();
   const sueltos = [];
   (pagos || []).forEach((p) => {
@@ -80,6 +90,13 @@ function construirRecibosBase(recibos, pagos, incluirPagosSueltos) {
     const pagosGrupo = r.grupoPagoId ? (pagosPorGrupo.get(r.grupoPagoId) || []) : [];
     // dineroEntregado guardado (desde la Fase 2): debe ser exactamente Pago tickets + Quedó de anticipo; los recibos viejos no lo traen.
     const guardadoC = r.dineroEntregado !== undefined && r.dineroEntregado !== null ? centavos(r.dineroEntregado) : null;
+    const anticipoReciboC = Math.max(0, centavos(r.anticipo));
+    const anticiposGrupo = pagosGrupo.filter((p) => p.origen === 'anticipo');
+    const revertidoTicketsC = Math.min(pagoTicketsC, pagosGrupo
+      .filter((p) => p.revertido && p.origen !== 'anticipo').reduce((s, p) => s + centavos(p.pagado), 0));
+    const revertidoAnticipoC = Math.min(anticipoReciboC, anticiposGrupo.length > 0
+      ? anticiposGrupo.filter((p) => p.revertido).reduce((s, p) => s + centavos(p.pagado), 0)
+      : (r.grupoPagoId ? (saldoRevertidoPorGrupo.get(r.grupoPagoId) || 0) : 0));
     base.push({
       id: r.id || `recibo_${i}`,
       origen: 'recibo',
@@ -88,11 +105,14 @@ function construirRecibosBase(recibos, pagos, incluirPagosSueltos) {
       fecha: normalizarFecha(r.fecha),
       timestamp: String(r.timestamp || ''),
       grupoPagoId: r.grupoPagoId || '',
-      pagoTicketsC,
-      quedoAnticipoC: Math.max(0, centavos(r.anticipo)),
+      pagoTicketsC: pagoTicketsC - revertidoTicketsC,
+      quedoAnticipoC: anticipoReciboC - revertidoAnticipoC,
+      revertidoC: revertidoTicketsC + revertidoAnticipoC,
+      dineroOriginalC: pagoTicketsC + anticipoReciboC,
       numTickets: tickets.length,
       formaPago: r.formaPago || '',
       revertido: pagosGrupo.length > 0 && pagosGrupo.every((p) => p.revertido),
+      // Contra la suma de tickets del recibo ORIGINAL (lo revertido no es una diferencia de captura).
       diferenciaTicketsC: pagoTicketsC - sumaTickets,
       recibo: r
     });
@@ -190,6 +210,8 @@ function calcularProveedor(nombre, recibosBase, movimientos, desde, hasta) {
         numTickets: r.numTickets,
         revertido: r.revertido,
         dineroEntregado: pesos(r.pagoTicketsC + r.quedoAnticipoC),
+        // Lo revertido del recibo (pagos y anticipo del mismo grupoPagoId); ya está descontado de Dinero entregado.
+        dineroRevertido: pesos(r.revertidoC || 0),
         pagoTickets: pesos(r.pagoTicketsC),
         quedoAnticipo: pesos(r.quedoAnticipoC),
         anticipoAntes: pesos(antesC),
@@ -199,7 +221,9 @@ function calcularProveedor(nombre, recibosBase, movimientos, desde, hasta) {
         cuadraAnticipo: r.revertido || r.origen === 'pago_suelto' || anticipoMovC === r.quedoAnticipoC,
         diferenciaTickets: pesos(r.diferenciaTicketsC),
         dineroEntregadoGuardado: r.dineroGuardadoC === null || r.dineroGuardadoC === undefined ? null : pesos(r.dineroGuardadoC),
-        cuadraDineroGuardado: r.dineroGuardadoC === null || r.dineroGuardadoC === undefined || r.dineroGuardadoC === r.pagoTicketsC + r.quedoAnticipoC,
+        // dineroEntregado guardado es el del recibo original (antes de cualquier reversión).
+        cuadraDineroGuardado: r.dineroGuardadoC === null || r.dineroGuardadoC === undefined
+          || r.dineroGuardadoC === (r.dineroOriginalC !== undefined ? r.dineroOriginalC : r.pagoTicketsC + r.quedoAnticipoC),
         recibo: r.recibo
       };
     })
@@ -250,7 +274,7 @@ function calcularAnticiposProveedor(datos) {
   const desde = normalizarFecha(d.desde);
   const hasta = normalizarFecha(d.hasta);
   const filtro = d.proveedor ? normalizarNombre(d.proveedor) : '';
-  const recibosBase = construirRecibosBase(d.recibos, d.pagos, !!d.incluirPagosSueltos);
+  const recibosBase = construirRecibosBase(d.recibos, d.pagos, !!d.incluirPagosSueltos, d.proveedores);
 
   const movimientosPorProveedor = new Map();
   (d.proveedores || []).forEach((p) => {

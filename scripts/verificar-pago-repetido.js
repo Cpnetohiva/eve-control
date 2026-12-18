@@ -76,6 +76,84 @@ caso('Estado de cuenta JOSE ENRIQUE sin el duplicado: sin alerta, saldo inicial 
   igual([e.saldoInicial, e.saldoFinal, e.cuadre.saldoCxP, e.cuadre.cuadra, e.cuadre.diferencia], [-5, 66623, 66623, true, 0], 'estado sin el duplicado');
 });
 
+// Caso REAL de JOSE ENRIQUE (chat/pago_duplicado_2026-12-18.md): no hubo pago duplicado. El 27/10/2026 a las 13:27 se registró
+// g:pago_1793194025266_4q40ss (10.00 al ticket 1380 + anticipo de 58,620.00); ese anticipo se REVIRTIÓ (pago origen anticipo y su
+// movimiento de saldo a favor marcados revertido), pero el recibo R56KiY2b4KNFFjQvMZ6O sigue con anticipo 58,620.00 y sin
+// dineroEntregado. A las 13:34 se registró la operación válida g:pago_1793194440109_0j52sf (18,486.00 a tickets + 40,144.00 de
+// anticipo). El anticipo se consumió después: 40,139.00 al ticket 1500 y 5.00 al ticket 1864 (de esta semana).
+const G1 = 'pago_1793194025266_4q40ss';
+const G2 = 'pago_1793194440109_0j52sf';
+const cxpJE = (id, ticket, total, pagado, fechaTicket) => ({ id, proveedor: 'JOSE ENRIQUE', ticket, material: 'PET', kg: 1000, precioEfectivo: total / 1000, total, pagado, saldo: total - pagado, fechaTicket });
+const pagoJE = (id, grupo, ticket, pagado, extra) => ({ id, proveedor: 'JOSE ENRIQUE', ticket, pagado, fecha: '2026-10-27', origen: ticket ? 'recibo_pendiente' : 'anticipo', grupoPagoId: grupo, fechaRegistro: '2026-10-28T13:27:05.000Z', ...extra });
+const JE_REAL = {
+  cuentasPorPagar: [
+    cxpJE('c1380', '1380', 5776, 5776, '2026-10-26'), cxpJE('c1401', '1401', 7752, 7752, '2026-10-26'), cxpJE('c1363', '1363', 3330, 3330, '2026-10-26'),
+    cxpJE('c1392', '1392', 1638, 1638, '2026-10-26'), cxpJE('c1500', '1500', 40139, 40139, '2026-11-05'), cxpJE('c1864', '1864', 76144, 5, '2026-12-15')
+  ],
+  pagos: [
+    pagoJE('BgCQ', G1, '1380', 10), pagoJE('NR6r', G1, '', 58620, { revertido: true, revertidoMotivo: 'error de captura' }),
+    pagoJE('N15O', G2, '1380', 5766, { fechaRegistro: '2026-10-28T13:34:01.000Z' }), pagoJE('BSoU', G2, '1401', 7752, { fechaRegistro: '2026-10-28T13:34:00.000Z' }),
+    pagoJE('JsJ7', G2, '1363', 3330, { fechaRegistro: '2026-10-28T13:34:00.000Z' }), pagoJE('S8BI', G2, '1392', 1638, { fechaRegistro: '2026-10-28T13:34:00.000Z' }),
+    pagoJE('ant2', G2, '', 40144, { fechaRegistro: '2026-10-28T13:34:02.000Z' })
+  ],
+  proveedores: [{ id: 'JOSE ENRIQUE', nombre: 'JOSE ENRIQUE', saldoAFavor: [
+    { monto: 58620, fecha: '2026-10-27', motivo: 'Anticipo en recibo', grupoPagoId: G1, revertido: true },
+    { monto: 40144, fecha: '2026-10-27', motivo: 'Anticipo en recibo', grupoPagoId: G2 },
+    { monto: -40139, fecha: '2026-11-05', motivo: 'Aplicado a ticket 1500' },
+    { monto: -5, fecha: '2026-12-15', motivo: 'Aplicado a ticket 1864' }
+  ] }],
+  recibos: [
+    { id: 'R56KiY2b4KNFFjQvMZ6O', proveedor: 'JOSE ENRIQUE', grupoPagoId: G1, fecha: '2026-10-27', totalPago: 10, anticipo: 58620, tickets: [{ ticket: '1380', monto: 10 }], timestamp: '2026-10-28T13:27:11.000Z', formaPago: 'efectivo' },
+    { id: 'reciboG2', proveedor: 'JOSE ENRIQUE', grupoPagoId: G2, fecha: '2026-10-27', totalPago: 18486, anticipo: 40144,
+      tickets: [{ ticket: '1380', monto: 5766 }, { ticket: '1401', monto: 7752 }, { ticket: '1363', monto: 3330 }, { ticket: '1392', monto: 1638 }], timestamp: '2026-10-28T13:34:10.000Z', formaPago: 'efectivo' }
+  ]
+};
+const estadoJE = (datos) => {
+  const w = motor();
+  const rango = w.EVE_ANTICIPOS.rangoPeriodo('semana', FECHA);
+  return w.EVE_ANTICIPOS.estadoCuentaProveedor({ ...datos, proveedor: 'JOSE ENRIQUE', desde: rango.desde, hasta: rango.hasta, hoy: FECHA });
+};
+
+caso('JOSE ENRIQUE real: recibo con anticipo revertido + recibo válido → saldo inicial 5.00 a favor, sin alerta, cierra en «Te debemos 76,139.00» = CxP', () => {
+  const e = estadoJE(JE_REAL);
+  igual([e.saldoInicial, e.saldoFinal, e.cuadre.saldoCxP, e.cuadre.anticipoVigente, e.cuadre.cuadra, e.cuadre.diferencia], [-5, 76139, 76139, 0, true, 0], 'estado de cuenta');
+});
+
+caso('JOSE ENRIQUE real: el recibo R56… cuenta 10.00 (58,620.00 revertidos); su anticipo cuadra; los documentos no se modifican', () => {
+  const w = motor();
+  const copia = JSON.parse(JSON.stringify(JE_REAL));
+  const r = w.EVE_ANTICIPOS.calcularAnticiposProveedor({ recibos: copia.recibos, pagos: copia.pagos, proveedores: copia.proveedores, proveedor: 'JOSE ENRIQUE' });
+  const fila = r.recibos.find((x) => x.id === 'R56KiY2b4KNFFjQvMZ6O');
+  igual([fila.revertido, fila.dineroEntregado, fila.pagoTickets, fila.quedoAnticipo, fila.dineroRevertido, fila.cuadraAnticipo], [false, 10, 10, 0, 58620, true], 'fila del recibo con anticipo revertido');
+  const valida = r.recibos.find((x) => x.id === 'reciboG2');
+  igual([valida.dineroEntregado, valida.dineroRevertido, valida.cuadraAnticipo], [58630, 0, true], 'recibo válido');
+  igual(r.porProveedor[0].totales.dineroEntregado, 58640, 'dinero entregado total del proveedor');
+  igual(copia, JSON.parse(JSON.stringify(JE_REAL)), 'el motor no modifica los datos');
+});
+
+caso('Reglas de reversión del motor: anticipo revertido solo en saldoAFavor (sin registro en pagos), ticket revertido y recibo revertido completo', () => {
+  const w = motor();
+  const calc = (recibos, pagos, saldoAFavor) => w.EVE_ANTICIPOS.calcularAnticiposProveedor({ recibos, pagos, proveedores: [{ nombre: 'P', saldoAFavor }], proveedor: 'P' }).recibos;
+  const rec = (id, g, totalPago, anticipo) => ({ id, proveedor: 'P', grupoPagoId: g, fecha: '2026-11-01', totalPago, anticipo, tickets: [{ ticket: '1', monto: totalPago }] });
+  // a) anticipo sin pago 'anticipo': se descuenta el movimiento revertido de saldo a favor.
+  const a = calc([rec('a', 'ga', 100, 50)], [{ id: 'pa', proveedor: 'P', ticket: '1', pagado: 100, grupoPagoId: 'ga' }], [{ monto: 50, fecha: '2026-11-01', grupoPagoId: 'ga', revertido: true }])[0];
+  igual([a.dineroEntregado, a.dineroRevertido], [100, 50], 'anticipo revertido en saldo a favor');
+  // b) anticipo con pago 'anticipo' revertido Y movimiento revertido: se descuenta una sola vez.
+  const b = calc([rec('b', 'gb', 100, 50)], [{ id: 'pb1', proveedor: 'P', ticket: '1', pagado: 100, grupoPagoId: 'gb' }, { id: 'pb2', proveedor: 'P', ticket: '', origen: 'anticipo', pagado: 50, grupoPagoId: 'gb', revertido: true }],
+    [{ monto: 50, fecha: '2026-11-01', grupoPagoId: 'gb', revertido: true }])[0];
+  igual([b.dineroEntregado, b.dineroRevertido], [100, 50], 'sin doble descuento');
+  // c) un ticket revertido de dos.
+  const c = calc([{ ...rec('c', 'gc', 300, 0), tickets: [{ ticket: '1', monto: 100 }, { ticket: '2', monto: 200 }] }],
+    [{ id: 'pc1', proveedor: 'P', ticket: '1', pagado: 100, grupoPagoId: 'gc', revertido: true }, { id: 'pc2', proveedor: 'P', ticket: '2', pagado: 200, grupoPagoId: 'gc' }], [])[0];
+  igual([c.revertido, c.dineroEntregado, c.pagoTickets, c.dineroRevertido], [false, 200, 200, 100], 'ticket revertido');
+  // d) todo revertido: el recibo no cuenta.
+  const d = calc([rec('d', 'gd', 100, 0)], [{ id: 'pd', proveedor: 'P', ticket: '1', pagado: 100, grupoPagoId: 'gd', revertido: true }], [])[0];
+  igual(d.revertido, true, 'recibo revertido completo');
+  // e) dineroEntregado guardado (del recibo original) no se marca como descuadre por la reversión.
+  const e = calc([{ ...rec('e', 'ge', 100, 50), dineroEntregado: 150 }], [{ id: 'pe1', proveedor: 'P', ticket: '1', pagado: 100, grupoPagoId: 'ge' }, { id: 'pe2', proveedor: 'P', ticket: '', origen: 'anticipo', pagado: 50, grupoPagoId: 'ge', revertido: true }], [])[0];
+  igual([e.dineroEntregado, e.cuadraDineroGuardado], [100, true], 'dinero guardado del original');
+});
+
 // ── Funciones comunes (utils.js en Chromium) ─────────────────────────────────────────────────────────────────────────────────
 
 async function paginaUtils(browser) {
