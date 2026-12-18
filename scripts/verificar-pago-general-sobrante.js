@@ -3,8 +3,9 @@
 // El sobrante se guarda como saldo a favor y ahora también como documento en `pagos` (origen 'anticipo', pagado = sobrante, total 0,
 // mismo grupoPagoId que el movimiento de saldo a favor, mismo patrón que pagos.js), para que entre al Flujo de efectivo. Cubre:
 // con cuentas pendientes, sin cuentas pendientes (todo el monto es sobrante), pago exacto (sin anticipo), fallo de la escritura en
-// pagos (aviso claro, el saldo a favor queda), que el saldo a favor APLICADO a una cuenta nueva NO genere documento en pagos, y la
-// reversión (por abono y desde la tabla de saldo a favor) marcando el anticipo junto con el movimiento, por grupoPagoId. Un caso
+// pagos (aviso claro, el saldo a favor queda), que el saldo a favor APLICADO a una cuenta nueva NO genere documento en pagos, la
+// reversión desde la tabla de saldo a favor (anticipo junto con su movimiento, por grupoPagoId) y la reversión de UN abono de un pago
+// en efectivo, que regresa su monto al saldo a favor sin revertir anticipo ni pagos (regla desde 2026-12-18, caso NOYOLA). Un caso
 // de extremo a extremo comprueba que lo que escribe registrarPagoGeneral es lo que el Flujo de efectivo (js/flujo.js) cuenta.
 //
 // Uso: node scripts/verificar-pago-general-sobrante.js   (código de salida 1 si algún caso falla)
@@ -50,7 +51,26 @@ function crearContexto({ cuentas = [], fallaAnticipo = false } = {}) {
       guardados[coleccion][id] = { ...(guardados[coleccion][id] || {}), ...cambios };
     }
   };
-  w.db = { collection: (nombre) => ({ doc: (id) => ({ set: async (datos) => { guardados[nombre][id] = { ...(guardados[nombre][id] || {}), ...datos }; } }) }) };
+  w.db = {
+    collection: (nombre) => ({ doc: (id) => ({ __c: nombre, id, set: async (datos) => { guardados[nombre][id] = { ...(guardados[nombre][id] || {}), ...datos }; } }) }),
+    // Transacción simulada (revertir UNA aplicación de un pago en efectivo): lee la cuenta y el proveedor de memoria + lo guardado.
+    runTransaction: async (fn) => {
+      const pendientes = [];
+      const leerDoc = (ref) => {
+        if (ref.__c === 'cuentas_por_pagar') { const c = w.EVE.cuentasPorPagar.find((x) => x.id === ref.id); return c ? { ...c, ...(guardados.cuentas_por_pagar[ref.id] || {}) } : null; }
+        if (ref.__c === 'proveedores') { const p = guardados.proveedores[ref.id] || w.EVE.proveedores.find((x) => x.nombre === ref.id); return p ? JSON.parse(JSON.stringify(p)) : null; }
+        return null;
+      };
+      const tx = {
+        get: async (ref) => { const d = leerDoc(ref); return { id: ref.id, exists: !!d, data: () => d }; },
+        update: (ref, d) => pendientes.push(() => { if (guardados[ref.__c]) guardados[ref.__c][ref.id] = { ...(guardados[ref.__c][ref.id] || {}), ...d }; }),
+        set: (ref, d) => pendientes.push(() => { if (guardados[ref.__c]) guardados[ref.__c][ref.id] = { ...d }; })
+      };
+      const r = await fn(tx);
+      pendientes.forEach((p) => p());
+      return r;
+    }
+  };
   return w;
 }
 
@@ -126,15 +146,18 @@ caso('El saldo a favor aplicado automáticamente a una cuenta nueva NO genera do
   afirmar(!aplicar.includes('guardarDato') && !aplicar.includes("'pagos'"), 'aplicarSaldoAFavor no escribe en pagos');
 });
 
-caso('Reversión por abono: el anticipo, el movimiento de saldo a favor y el pago del ticket quedan revertidos juntos', async () => {
+// Regla vigente desde 2026-12-18 (caso NOYOLA): revertir UNA aplicación de un pago en efectivo regresa su monto al saldo a favor; el
+// anticipo y los documentos de pagos del grupo NO se revierten (el dinero sí salió). Deshacer el pago completo es «Revertir» de la operación.
+caso('Reversión por abono de un pago en efectivo: el monto regresa al saldo a favor; anticipo y pagos siguen vigentes', async () => {
   const w = crearContexto({ cuentas: [cuenta()] });
   await w.EVE_CXP.registrarPagoGeneral('PROV A', 1300, '2026-10-06', 'Efectivo', 'admin1');
   const abono = w.EVE.cuentasPorPagar[0].abonos[0];
   await w.EVE_CXP.revertirAbono('c1', abono.abonoId, 'error de captura', 'admin1');
-  igual(w.__guardados.pagos.map((p) => [p.origen, p.revertido, p.revertidoMotivo]), [['cxp_pago_general', true, 'error de captura'], ['anticipo', true, 'error de captura']], 'pagos revertidos');
-  const movimiento = w.EVE.proveedores[0].saldoAFavor[0];
-  igual([movimiento.revertido, movimiento.revertidoMotivo], [true, 'error de captura'], 'movimiento revertido');
-  igual(w.EVE.cuentasPorPagar[0].saldo, 1000, 'la cuenta vuelve a su saldo');
+  igual(w.__guardados.pagos.map((p) => [p.origen, !!p.revertido]), [['cxp_pago_general', false], ['anticipo', false]], 'pagos vigentes');
+  igual(w.EVE.proveedores[0].saldoAFavor.map((m) => [m.monto, !!m.revertido, m.grupoPagoId === abono.grupoPagoId, m.tipo || '']),
+    [[300, false, true, ''], [1000, false, true, 'reversion-aplicacion']], 'el anticipo sigue y el abono regresa al saldo a favor');
+  igual(w.EVE_CXP.totalSaldoAFavor(w.EVE.proveedores[0].saldoAFavor), 1300, 'saldo a favor = todo el pago');
+  igual([w.EVE.cuentasPorPagar[0].saldo, w.EVE.cuentasPorPagar[0].abonos.length], [1000, 0], 'la cuenta vuelve a su saldo');
 });
 
 caso('Reversión desde la tabla de saldo a favor: el anticipo se marca revertido junto con el movimiento (por grupoPagoId)', async () => {
@@ -200,22 +223,24 @@ caso('Fila "Aplicado automáticamente" (monto negativo): la tabla no ofrece reve
   afirmar(/if \(!m\.revertido && m\.monto > 0 && m\.grupoPagoId/.test(tabla), 'el botón Revertir de la tabla solo existe para movimientos positivos');
 });
 
-caso('Un anticipo ya aplicado a otra cuenta no se puede revertir (se conserva el bloqueo)', async () => {
+caso('Con el anticipo ya aplicado a otra cuenta, revertir el abono en efectivo no lo toca: el saldo a favor nunca queda negativo', async () => {
   const w = crearContexto({ cuentas: [cuenta()] });
   await w.EVE_CXP.registrarPagoGeneral('PROV A', 1300, '2026-10-06', 'Efectivo', 'admin1');
   await w.EVE_CXP.guardarSaldoAFavor('PROV A', { monto: -300, fecha: '2026-10-07', motivo: 'Aplicado automáticamente a CxP del ticket 1170', grupoPagoId: 'otro' });
-  await rechaza(w.EVE_CXP.revertirAbono('c1', w.EVE.cuentasPorPagar[0].abonos[0].abonoId, 'x', 'admin1'), 'ya fue aplicado', 'anticipo consumido');
-  igual(anticipos(w).map((p) => p.revertido), [false], 'el anticipo sigue vigente');
+  await w.EVE_CXP.revertirAbono('c1', w.EVE.cuentasPorPagar[0].abonos[0].abonoId, 'x', 'admin1');
+  igual(anticipos(w).map((p) => !!p.revertido), [false], 'el anticipo sigue vigente');
+  igual(w.EVE_CXP.totalSaldoAFavor(w.EVE.proveedores[0].saldoAFavor), 1000, '300 − 300 + 1,000 regresados');
 });
 
-caso('Extremo a extremo con el Flujo de efectivo: el pago completo (ticket + sobrante) sale una vez, y revertirlo lo saca', async () => {
+caso('Extremo a extremo con el Flujo de efectivo: el pago completo (ticket + sobrante) sale una vez; revertir una aplicación no lo saca', async () => {
   const w = crearContexto({ cuentas: [cuenta()] });
   await w.EVE_CXP.registrarPagoGeneral('PROV A', 1300, '2026-10-06', 'Efectivo', 'admin1');
   const flujo = () => w.EVE_FLUJO.construirMovimientosFlujo({ pagos: w.EVE.registrosPagos });
   igual(flujo().map((m) => [m.concepto, m.salida]), [['Pago a proveedor', 1000], ['Anticipo a proveedor', 300]], 'salidas del flujo');
   igual(w.EVE_FLUJO.calcularTotalesFlujo(flujo()).salidas, 1300, 'todo el dinero que salió de caja');
   await w.EVE_CXP.revertirAbono('c1', w.EVE.cuentasPorPagar[0].abonos[0].abonoId, 'error', 'admin1');
-  igual(flujo(), [], 'revertido el pago general, el flujo queda sin salidas');
+  // Revertir la aplicación no saca dinero del Flujo (sí salió); el pago completo se deshace con «Revertir» de la operación.
+  igual(w.EVE_FLUJO.calcularTotalesFlujo(flujo()).salidas, 1300, 'revertir la aplicación deja el flujo igual');
 });
 
 (async () => {

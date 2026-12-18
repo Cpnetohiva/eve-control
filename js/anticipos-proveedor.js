@@ -28,6 +28,16 @@ const FECHA_FORMATO_NUEVO = '2026-12-01';
 const centavos = (valor) => Math.round((Number(valor) || 0) * 100);
 const pesos = (c) => c / 100;
 
+// Movimientos de saldo a favor que NO son dinero nuevo ni uso de anticipo, sino una parte de un pago que deja de estar aplicada a un
+// ticket y regresa al saldo a favor (o al revés), con el grupoPagoId del pago:
+//   - 'ajuste-ticket':        Ajustar ticket (js/ajustar-ticket.js) bajó el total por debajo de lo aplicado; el excedente pasa a anticipo.
+//   - 'reversion-aplicacion': se revirtió UN abono de un pago en efectivo (EVE_CXP.revertirAbono); su monto regresa al saldo a favor.
+// En el recibo (o pago agrupado) de su grupo: Pago tickets − monto y Quedó de anticipo + monto. El Dinero entregado no cambia.
+const TIPOS_AJUSTE_APLICACION = ['ajuste-ticket', 'reversion-aplicacion'];
+function esMovimientoAjuste(m) {
+  return !!(m && TIPOS_AJUSTE_APLICACION.includes(m.tipo));
+}
+
 function normalizarNombre(nombre) {
   const texto = nombre === undefined || nombre === null ? '' : String(nombre);
   return typeof window.normalizarProveedor === 'function' ? window.normalizarProveedor(texto) : texto.trim().toUpperCase();
@@ -66,8 +76,14 @@ function enRango(fecha, desde, hasta) {
 // Si todo el recibo quedó revertido (todos sus pagos), no cuenta (revertido: true).
 function construirRecibosBase(recibos, pagos, incluirPagosSueltos, proveedores) {
   const saldoRevertidoPorGrupo = new Map();
+  const ajustePorGrupo = new Map();
   (proveedores || []).forEach((p) => (p && Array.isArray(p.saldoAFavor) ? p.saldoAFavor : []).forEach((m) => {
-    if (!m || !m.revertido || !m.grupoPagoId || centavos(m.monto) <= 0) return;
+    if (!m || !m.grupoPagoId) return;
+    if (esMovimientoAjuste(m)) {
+      if (!m.revertido) ajustePorGrupo.set(m.grupoPagoId, (ajustePorGrupo.get(m.grupoPagoId) || 0) + centavos(m.monto));
+      return;
+    }
+    if (!m.revertido || centavos(m.monto) <= 0) return;
     saldoRevertidoPorGrupo.set(m.grupoPagoId, (saldoRevertidoPorGrupo.get(m.grupoPagoId) || 0) + centavos(m.monto));
   }));
   const pagosPorGrupo = new Map();
@@ -97,6 +113,7 @@ function construirRecibosBase(recibos, pagos, incluirPagosSueltos, proveedores) 
     const revertidoAnticipoC = Math.min(anticipoReciboC, anticiposGrupo.length > 0
       ? anticiposGrupo.filter((p) => p.revertido).reduce((s, p) => s + centavos(p.pagado), 0)
       : (r.grupoPagoId ? (saldoRevertidoPorGrupo.get(r.grupoPagoId) || 0) : 0));
+    const ajusteC = r.grupoPagoId ? (ajustePorGrupo.get(r.grupoPagoId) || 0) : 0;
     base.push({
       id: r.id || `recibo_${i}`,
       origen: 'recibo',
@@ -105,8 +122,9 @@ function construirRecibosBase(recibos, pagos, incluirPagosSueltos, proveedores) 
       fecha: normalizarFecha(r.fecha),
       timestamp: String(r.timestamp || ''),
       grupoPagoId: r.grupoPagoId || '',
-      pagoTicketsC: pagoTicketsC - revertidoTicketsC,
-      quedoAnticipoC: anticipoReciboC - revertidoAnticipoC,
+      pagoTicketsC: pagoTicketsC - revertidoTicketsC - ajusteC,
+      quedoAnticipoC: anticipoReciboC - revertidoAnticipoC + ajusteC,
+      ajusteAnticipoC: ajusteC,
       revertidoC: revertidoTicketsC + revertidoAnticipoC,
       dineroOriginalC: pagoTicketsC + anticipoReciboC,
       numTickets: tickets.length,
@@ -124,6 +142,7 @@ function construirRecibosBase(recibos, pagos, incluirPagosSueltos, proveedores) 
     if (activos.length === 0) return;
     const anticipos = activos.filter((p) => p.origen === 'anticipo');
     const deTickets = activos.filter((p) => p.origen !== 'anticipo');
+    const ajusteC = ajustePorGrupo.get(grupoPagoId) || 0;
     base.push({
       id: `grupo_${grupoPagoId}`,
       origen: 'pago_sin_recibo',
@@ -131,8 +150,9 @@ function construirRecibosBase(recibos, pagos, incluirPagosSueltos, proveedores) 
       fecha: normalizarFecha(activos[0].fecha),
       timestamp: activos.map((p) => String(p.fechaRegistro || '')).sort().pop() || '',
       grupoPagoId,
-      pagoTicketsC: deTickets.reduce((s, p) => s + centavos(p.pagado), 0),
-      quedoAnticipoC: anticipos.reduce((s, p) => s + centavos(p.pagado), 0),
+      pagoTicketsC: deTickets.reduce((s, p) => s + centavos(p.pagado), 0) - ajusteC,
+      quedoAnticipoC: anticipos.reduce((s, p) => s + centavos(p.pagado), 0) + ajusteC,
+      ajusteAnticipoC: ajusteC,
       numTickets: new Set(deTickets.map((p) => String(p.ticket))).size,
       formaPago: '',
       revertido: false,
@@ -181,7 +201,7 @@ function calcularProveedor(nombre, recibosBase, movimientos, desde, hasta) {
 
   const posicionPorGrupo = new Map();
   movimientos.forEach((m, i) => {
-    if (m.grupoPagoId && m.montoC > 0 && !posicionPorGrupo.has(m.grupoPagoId)) posicionPorGrupo.set(m.grupoPagoId, i);
+    if (m.grupoPagoId && m.montoC > 0 && !esMovimientoAjuste(m) && !posicionPorGrupo.has(m.grupoPagoId)) posicionPorGrupo.set(m.grupoPagoId, i);
   });
   const timestampPorGrupo = new Map(recibosBase.filter((r) => r.grupoPagoId).map((r) => [r.grupoPagoId, r.timestamp]));
 
@@ -196,10 +216,12 @@ function calcularProveedor(nombre, recibosBase, movimientos, desde, hasta) {
         anticipoMovC = movimientos[pos].montoC;
       } else {
         // Sin movimiento propio: antes del primer movimiento del mismo día de un recibo registrado después; si no, al cierre del día.
-        const siguiente = movimientos.findIndex((m) => m.fechaN === r.fecha && m.grupoPagoId && m.montoC > 0
+        const siguiente = movimientos.findIndex((m) => m.fechaN === r.fecha && m.grupoPagoId && m.montoC > 0 && !esMovimientoAjuste(m)
           && r.timestamp && timestampPorGrupo.has(m.grupoPagoId) && timestampPorGrupo.get(m.grupoPagoId) > r.timestamp);
         antesC = siguiente !== -1 ? saldoAntes[siguiente] : saldoHasta(r.fecha, true);
       }
+      // Ajustes de aplicación del grupo (ajuste-ticket / reversion-aplicacion): forman parte de lo que quedó de anticipo.
+      anticipoMovC += r.ajusteAnticipoC || 0;
       return {
         id: r.id,
         origen: r.origen,
@@ -235,6 +257,8 @@ function calcularProveedor(nombre, recibosBase, movimientos, desde, hasta) {
   const otrosMovimientos = [];
   movimientos.forEach((m, i) => {
     if (!enRango(m.fechaN, desde, hasta)) return;
+    // Un ajuste de aplicación cuyo grupo tiene recibo o pago agrupado ya está dentro de ese renglón (Pago tickets / Quedó de anticipo).
+    if (esMovimientoAjuste(m) && m.grupoPagoId && timestampPorGrupo.has(m.grupoPagoId)) return;
     const base = {
       proveedor: nombre, fecha: m.fechaN, monto: pesos(Math.abs(m.montoC)), motivo: m.motivo || '', grupoPagoId: m.grupoPagoId || '',
       anticipoAntes: pesos(saldoAntes[i]), anticipoDespues: pesos(saldoAntes[i] + m.montoC)
@@ -841,6 +865,8 @@ function compararDisponibleConFlujo(disponibleTotal, acumuladoFlujo, fechaCierre
 }
 
 window.EVE_ANTICIPOS = {
+  TIPOS_AJUSTE_APLICACION,
+  esMovimientoAjuste,
   FORMAS_PAGO,
   DIRECCIONES_TRASPASO,
   clasificarCaja,

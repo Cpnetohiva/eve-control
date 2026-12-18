@@ -1249,6 +1249,15 @@ function construirFilaTabla(registro) {
     celdaAcciones.appendChild(botonEditar);
     celdaAcciones.appendChild(botonEliminar);
   }
+  // Ticket con pagos aplicados en CxP: un Admin puede ajustar kg, material y precio sin tocar el pago (js/ajustar-ticket.js).
+  if (!registro.revertido && registro.ticket && window.EVE_AJUSTAR_TICKET) {
+    const delTicket = (window.EVE.cuentasPorPagar || []).filter((c) => String(c.ticket) === String(registro.ticket)
+      && window.normalizarProveedor(c.proveedor) === window.normalizarProveedor(registro.proveedor));
+    const cuenta = delTicket.length === 1 ? delTicket[0]
+      : delTicket.find((c) => window.normalizarMaterial(c.material) === window.normalizarMaterial(registro.material));
+    const botonAjuste = window.EVE_AJUSTAR_TICKET.crearBoton(cuenta, { alTerminar: () => renderizarVista() });
+    if (botonAjuste) celdaAcciones.appendChild(botonAjuste);
+  }
   fila.appendChild(celdaAcciones);
   return fila;
 }

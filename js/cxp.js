@@ -76,6 +76,11 @@ function generarAbonoId() {
   return `abono_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+// Ajuste de aplicación (ajuste-ticket / reversion-aplicacion); la definición vive en EVE_ANTICIPOS (js/anticipos-proveedor.js).
+function esMovimientoAjusteCxP(m) {
+  return window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.esMovimientoAjuste(m) : !!(m && (m.tipo === 'ajuste-ticket' || m.tipo === 'reversion-aplicacion'));
+}
+
 function movimientosSaldoAFavor(proveedor) {
   return proveedor && Array.isArray(proveedor.saldoAFavor) ? proveedor.saldoAFavor : [];
 }
@@ -400,7 +405,8 @@ async function revertirMovimientoSaldoAFavorSiExiste(nombreProveedor, grupoPagoI
   if (!grupoPagoId) return;
   const proveedorActual = window.EVE.proveedores.find((p) => p.nombre === nombreProveedor);
   const movimientos = movimientosSaldoAFavor(proveedorActual);
-  const indice = movimientos.findIndex((m) => m.grupoPagoId === grupoPagoId && !m.revertido);
+  // Los ajustes de aplicación (ajuste-ticket / reversion-aplicacion) comparten grupoPagoId pero no son el anticipo ni el uso del grupo.
+  const indice = movimientos.findIndex((m) => m.grupoPagoId === grupoPagoId && !m.revertido && !esMovimientoAjusteCxP(m));
   if (indice === -1) return;
   const movimientosActualizados = movimientos.map((m, i) => (i === indice ? {
     ...m,
@@ -421,7 +427,7 @@ async function revertirMovimientoSaldoAFavorSiExiste(nombreProveedor, grupoPagoI
 function validarAnticipoNoConsumido(nombreProveedor, grupoPagoId) {
   if (!grupoPagoId) return;
   const proveedorActual = window.EVE.proveedores.find((p) => p.nombre === nombreProveedor);
-  const movimiento = movimientosSaldoAFavor(proveedorActual).find((m) => m.grupoPagoId === grupoPagoId && !m.revertido);
+  const movimiento = movimientosSaldoAFavor(proveedorActual).find((m) => m.grupoPagoId === grupoPagoId && !m.revertido && !esMovimientoAjusteCxP(m));
   if (!movimiento) return;
   const monto = Number(movimiento.monto) || 0;
   if (monto > 0 && totalSaldoAFavor(proveedorActual.saldoAFavor) < monto - 0.01) {
@@ -549,11 +555,86 @@ async function revertirPagosSiExiste(grupoPagoId, ticket, motivo) {
   }
 }
 
+// ¿El abono salió del saldo a favor (Saldo a favor aplicado)? Su grupo tiene un movimiento NEGATIVO vigente y ningún documento en pagos.
+function esAbonoDeUsoDeAnticipo(nombreProveedor, grupoPagoId) {
+  if (!grupoPagoId) return false;
+  const proveedor = window.EVE.proveedores.find((p) => p.nombre === nombreProveedor);
+  const usoVigente = movimientosSaldoAFavor(proveedor).some((m) => m && m.grupoPagoId === grupoPagoId && !m.revertido
+    && !esMovimientoAjusteCxP(m) && (Number(m.monto) || 0) < 0);
+  const conPagos = (window.EVE.registrosPagos || []).some((p) => p && p.grupoPagoId === grupoPagoId);
+  return usoVigente && !conPagos;
+}
+
+// Revertir UNA aplicación de un pago en efectivo (función pura, sin escrituras): el abono pasa a abonosRevertidos y su monto regresa al
+// saldo a favor como movimiento 'reversion-aplicacion' con el grupoPagoId del pago y la fecha del abono. Los documentos de pagos, el
+// recibo y el anticipo del grupo no se tocan: el dinero sí salió (Flujo y Dinero entregado no cambian).
+function planificarRegresoAbonoASaldoAFavor(cxp, abono, movimientos, motivo, revertidoPor, fechaReversion) {
+  const fecha = fechaReversion || new Date().toISOString();
+  const cambios = quitarAbonosCxP(cxp, (a) => a.abonoId === abono.abonoId, motivo, revertidoPor, fecha);
+  const movimiento = {
+    revertido: false,
+    monto: window.redondearCentavos(Number(abono.monto) || 0),
+    fecha: String(abono.fecha || '').slice(0, 10) || window.obtenerFechaMexico(),
+    fechaRegistro: fecha,
+    motivo: `Revertida la aplicación al ticket ${cxp.ticket}: ${motivo || 'sin motivo'}`,
+    grupoPagoId: abono.grupoPagoId,
+    tipo: 'reversion-aplicacion',
+    ticket: String(cxp.ticket),
+    abonoId: abono.abonoId,
+    registradoPor: revertidoPor || null
+  };
+  return { cambios, movimiento, movimientos: [...(Array.isArray(movimientos) ? movimientos : []), movimiento] };
+}
+
+// Transacción con lectura fresca de la cuenta y del saldo a favor del proveedor (todo o nada).
+async function regresarAbonoASaldoAFavor(cxp, abonoId, motivo, revertidoPor) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('Sin conexión. Vuelve a intentarlo cuando tengas internet.');
+  const db = window.db;
+  const registro = window.EVE.proveedores.find((p) => p.nombre === cxp.proveedor);
+  const refCuenta = db.collection('cuentas_por_pagar').doc(cxp.id);
+  const refProveedor = db.collection('proveedores').doc((registro && registro.id) || cxp.proveedor);
+  const fechaReversion = new Date().toISOString();
+  const plan = await db.runTransaction(async (tx) => {
+    const [docCuenta, docProveedor] = await Promise.all([tx.get(refCuenta), tx.get(refProveedor)]);
+    if (!docCuenta.exists) throw new Error('Esta cuenta ya no existe. Recarga la página.');
+    const cuenta = { id: docCuenta.id, ...docCuenta.data() };
+    const abono = (cuenta.abonos || []).find((a) => a.abonoId === abonoId);
+    if (!abono) throw new Error('Ese abono ya no está vigente (otra sesión lo cambió). Recarga la página.');
+    const p = planificarRegresoAbonoASaldoAFavor(cuenta, abono, docProveedor.exists ? (docProveedor.data().saldoAFavor || []) : [],
+      motivo, revertidoPor, fechaReversion);
+    tx.update(refCuenta, p.cambios);
+    if (docProveedor.exists) tx.update(refProveedor, { saldoAFavor: p.movimientos, ultimaActualizacion: fechaReversion });
+    else tx.set(refProveedor, { nombre: cxp.proveedor, saldoAFavor: p.movimientos, ultimaActualizacion: fechaReversion });
+    tx.set(db.collection('historial_cambios').doc(), {
+      coleccion: 'cuentas_por_pagar', registroId: cxp.id, accion: 'revertir_aplicacion',
+      valorAnterior: { ticket: cuenta.ticket, pagado: cuenta.pagado, saldo: cuenta.saldo, abono: { abonoId, monto: abono.monto, grupoPagoId: abono.grupoPagoId } },
+      valorNuevo: { pagado: p.cambios.pagado, saldo: p.cambios.saldo, saldoAFavorMas: p.movimiento.monto },
+      motivo: motivo || null, usuario: revertidoPor || usuarioActual(), timestamp: fechaReversion
+    });
+    return p;
+  });
+  Object.assign(cxp, plan.cambios);
+  actualizarProveedorEnMemoria(cxp.proveedor, plan.movimientos);
+  return plan;
+}
+
+// Revertir un abono individual (CxP > Ver abonos > Revertir).
+//  - Abono de un pago en efectivo (con grupoPagoId): su monto regresa al saldo a favor (regresarAbonoASaldoAFavor). ANTES este camino
+//    también marcaba revertidos el anticipo del grupo y los documentos de pagos (ticket y anticipo), así que el dinero que sí salió
+//    desaparecía de Dinero entregado, de Flujo y del saldo a favor (caso NOYOLA 17/12/2026: 9,438 del ticket 1834 + 12,382 de anticipo).
+//  - Abono que salió del saldo a favor (uso de anticipo): se revierte su movimiento negativo y el monto vuelve al saldo a favor.
+//  - Abono antiguo sin grupoPagoId: solo se quita de la cuenta (sin cambios).
+// Para deshacer un pago COMPLETO (incluido el anticipo que generó) se usa «Revertir» de la operación (js/revertir-operacion.js).
 async function revertirAbono(cxpId, abonoId, motivo, revertidoPor) {
   const cxp = window.EVE.cuentasPorPagar.find((c) => c.id === cxpId);
   if (!cxp) return;
   const abono = cxp.abonos.find((a) => a.abonoId === abonoId);
   if (!abono) throw new Error('Este abono no tiene un identificador válido y no puede revertirse (dato anterior al fix de reversión).');
+  if (abono.grupoPagoId && !esAbonoDeUsoDeAnticipo(cxp.proveedor, abono.grupoPagoId)) {
+    await regresarAbonoASaldoAFavor(cxp, abonoId, motivo, revertidoPor);
+    deseleccionarProveedorCxP(cxp.proveedor);
+    return;
+  }
   validarAnticipoNoConsumido(cxp.proveedor, abono.grupoPagoId);
   const cambios = quitarAbonosCxP(cxp, (a) => a.abonoId === abonoId, motivo, revertidoPor);
   await window.actualizarDato('cuentas_por_pagar', cxpId, cambios);
@@ -1752,6 +1833,11 @@ Object.assign(window.EVE_CXP, {
   ajustarIvaCxP,
   guardarSaldoAFavor,
   revertirAbono,
+  esAbonoDeUsoDeAnticipo,
+  planificarRegresoAbonoASaldoAFavor,
+  regresarAbonoASaldoAFavor,
+  localizarBasculaDeCxP,
+  actualizarProveedorEnMemoria,
   aplicarSaldoAFavorACuentas,
   deseleccionarProveedor: deseleccionarProveedorCxP,
   revertirMovimientoSaldoAFavorSiExiste,
@@ -2694,7 +2780,8 @@ function crearTablaSaldoAFavor(nombreProveedor, movimientos) {
       celdaEstado.textContent = m.revertido ? `Revertido${m.revertidoMotivo ? ` — ${m.revertidoMotivo}` : ''}` : 'Activo';
       fila.appendChild(celdaEstado);
       const celdaAccion = document.createElement('td');
-      if (!m.revertido && m.monto > 0 && m.grupoPagoId && window.puedeEscribir('cxp')) {
+      // Un ajuste de aplicación (ajuste-ticket / reversion-aplicacion) no se revierte aquí: es dinero que sí salió en su pago.
+      if (!m.revertido && m.monto > 0 && m.grupoPagoId && !esMovimientoAjusteCxP(m) && window.puedeEscribir('cxp')) {
         const btnRevertir = document.createElement('button');
         btnRevertir.className = 'btn-secondary';
         btnRevertir.textContent = 'Revertir';
@@ -3486,7 +3573,11 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
 
       const esSaldoInicial = c.aprobacion && c.aprobacion.tipo === 'saldo_inicial';
       const celdaAjuste = document.createElement('td');
-      if (window.puedeEscribir('cxp')) {
+      // Con pagos aplicados, un Admin ve «Ajustar ticket» (js/ajustar-ticket.js); sin pagos sigue la edición normal.
+      const btnAjusteTicket = window.EVE_AJUSTAR_TICKET ? window.EVE_AJUSTAR_TICKET.crearBoton(c, { alTerminar: () => renderizarVistaActiva() }) : null;
+      if (btnAjusteTicket) {
+        celdaAjuste.appendChild(btnAjusteTicket);
+      } else if (window.puedeEscribir('cxp')) {
         const btnAjuste = document.createElement('button');
         btnAjuste.className = 'btn-secondary';
         btnAjuste.textContent = 'Ajustar precio';
@@ -3693,7 +3784,9 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
               botonesSubtabla.forEach((btn) => { btn.disabled = true; });
               try {
                 await window.EVE_CXP.revertirAbono(c.id, abono.abonoId, motivo.trim(), usuarioActual());
-                window.showSuccess('Abono revertido');
+                window.showSuccess(abono.grupoPagoId
+                  ? `Abono revertido: ${window.formatearMoneda(abono.monto)} regresan al saldo a favor de ${c.proveedor}`
+                  : 'Abono revertido');
                 renderizarVistaActiva();
               } catch (error) {
                 window.showError(error.message);
