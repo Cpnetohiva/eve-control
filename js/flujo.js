@@ -13,6 +13,10 @@ const PERMISO = 'flujo';
 const FLUJO_FECHA_INICIO = '2026-09-01';
 const TIPO_ENTRADA = 'Entrada';
 const TIPO_SALIDA = 'Salida';
+// Traspaso entre cajas: dinero que pasa de bancos a efectivo o al revés. No es entrada ni salida: no cambia entradas, salidas, neto ni
+// saldo acumulado; solo ¿Dónde está el dinero? lo usa para mover el importe entre efectivo y bancos. La dirección va en `direccion`.
+const TIPO_TRASPASO = 'Traspaso';
+const TIPO_MANUAL_TRASPASO = 'Traspaso entre cajas';
 // Tipos de movimiento manual (se guardan en `tipo` del documento); la dirección sale del tipo.
 const TIPOS_MANUAL = [
   { valor: 'Saldo inicial', direccion: TIPO_ENTRADA },
@@ -23,7 +27,8 @@ const TIPOS_MANUAL = [
   { valor: 'Anticipo a proveedor', direccion: TIPO_SALIDA },
   { valor: 'Retiro o devolución a socio', direccion: TIPO_SALIDA },
   { valor: 'Inversión en activo', direccion: TIPO_SALIDA },
-  { valor: 'Otra salida', direccion: TIPO_SALIDA }
+  { valor: 'Otra salida', direccion: TIPO_SALIDA },
+  { valor: TIPO_MANUAL_TRASPASO, direccion: TIPO_TRASPASO }
 ];
 // Valores guardados antes de los rubros: se leen igual que su equivalente nuevo, sin migrar datos.
 const TIPOS_HEREDADOS = {
@@ -33,7 +38,7 @@ const TIPOS_HEREDADOS = {
   'retiro de socio': 'Retiro o devolución a socio'
 };
 const TIPOS_FINANCIAMIENTO = ['Aportación o préstamo', 'Disposición de crédito', 'Retiro o devolución a socio'];
-const RUBROS = { saldo_inicial: 'Saldo inicial', financiamiento: 'Financiamiento', inversion: 'Inversión', operacion: 'Operación' };
+const RUBROS = { saldo_inicial: 'Saldo inicial', financiamiento: 'Financiamiento', inversion: 'Inversión', operacion: 'Operación', traspaso: 'Traspaso' };
 // La fecha de arranque se escribe en dd/mm/aaaa a partir de la constante (no a mano).
 function fechaDDMMAAAA(fechaISO) {
   const [anio, mes, dia] = String(fechaISO).split('-');
@@ -87,6 +92,7 @@ function clasificarMovimientoFlujo(mov) {
   const m = mov || {};
   const tipo = tipoManualCanonico(m.tipoManual);
   if (tipo === 'Saldo inicial') return 'saldo_inicial';
+  if (tipo === TIPO_MANUAL_TRASPASO) return 'traspaso';
   if (tipo === 'Inversión en activo' || m.tipoGasto === 'inversion') return 'inversion';
   if (TIPOS_FINANCIAMIENTO.includes(tipo) || m.tipoGasto === 'financiamiento') return 'financiamiento';
   return 'operacion';
@@ -105,7 +111,7 @@ function movimiento(base) {
 // luego por fechaRegistro (desempate estable por el orden de llegada), cada uno con su `saldo` acumulado desde FLUJO_FECHA_INICIO.
 // Cada movimiento lleva `formaPago` (texto tal como se capturó, '' si no hay): cobros = formaPago o referencia (forma del modal de CxC),
 // pagos = formaPago del pago o, si no tiene, la de su recibo de pago (mismo grupoPagoId), gastos = formaPago. No cambia ningún monto; la
-// usa ¿Dónde está el dinero? para separar efectivo y bancos (EVE_ANTICIPOS.clasificarCaja).
+// usa ¿Dónde está el dinero? para separar efectivo y bancos (EVE_FORMAS_PAGO.clasificarCaja, js/config.js).
 function construirMovimientosFlujo(datos) {
   const d = datos || {};
   const movimientos = [];
@@ -152,6 +158,21 @@ function construirMovimientosFlujo(datos) {
 
   (d.movimientosManuales || []).forEach((m) => {
     if (!dentroDelFlujo(m.fecha)) return;
+    if (tipoManualCanonico(m.tipo) === TIPO_MANUAL_TRASPASO) {
+      // Entrada y salida en 0: el saldo corrido y los totales no se mueven. El importe y la dirección van aparte (importeTraspaso,
+      // direccionTraspaso) y en el concepto, para que se vean en la lista y en las exportaciones.
+      const direccion = texto(m.direccion);
+      const importe = redondear(numero(m.importe));
+      const montoTexto = window.formatearMoneda ? window.formatearMoneda(importe) : importe.toFixed(2);
+      movimientos.push(movimiento({
+        origen: 'manual', tipo: TIPO_TRASPASO, tipoManual: texto(m.tipo), fecha: m.fecha, fechaRegistro: texto(m.fechaRegistro),
+        concepto: `Traspaso entre cajas: ${direccion} ${montoTexto}${texto(m.concepto) ? ` - ${texto(m.concepto)}` : ''}`,
+        contraparte: texto(m.contraparte), folio: texto(m.folio), entrada: 0, salida: 0,
+        manualId: m.id || null, notas: texto(m.notas), formaPago: '',
+        esTraspaso: true, direccionTraspaso: direccion, importeTraspaso: importe
+      }));
+      return;
+    }
     const esEntrada = direccionDeTipoManual(m.tipo) === TIPO_ENTRADA;
     movimientos.push(movimiento({
       origen: 'manual', tipo: esEntrada ? TIPO_ENTRADA : TIPO_SALIDA, tipoManual: texto(m.tipo), fecha: m.fecha, fechaRegistro: texto(m.fechaRegistro),
@@ -333,6 +354,15 @@ function construirMovimientoManualDesdeFormulario(datos) {
   }
   const tipo = texto(datos.tipo);
   if (!tipoManualCanonico(tipo)) throw new Error('El tipo de movimiento no es válido');
+  if (tipoManualCanonico(tipo) === TIPO_MANUAL_TRASPASO) {
+    const direccion = texto(datos.direccion);
+    if (!window.EVE_FORMAS_PAGO.DIRECCIONES_TRASPASO.includes(direccion)) throw new Error('Elige la dirección del traspaso (Bancos a Efectivo o Efectivo a Bancos)');
+    // Sin forma de pago: la caja la da la dirección.
+    return {
+      fecha, tipo, direccion, concepto: texto(datos.concepto), contraparte: texto(datos.contraparte), folio: texto(datos.folio),
+      importe, formaPago: '', notas: texto(datos.notas)
+    };
+  }
   return {
     fecha,
     tipo,
@@ -350,6 +380,7 @@ window.EVE_FLUJO = {
   TEXTO_AVISO_ANTICIPO,
   TEXTO_AVISO_ANTICIPO_CLIENTE,
   TIPOS_MANUAL,
+  TIPO_MANUAL_TRASPASO,
   construirMovimientosFlujo,
   clasificarMovimientoFlujo,
   calcularTotalesFlujo,
@@ -453,7 +484,7 @@ function crearBarraFiltros() {
   inputTexto.type = 'text';
   inputTexto.placeholder = 'Cliente, proveedor o concepto';
   const selectTipo = document.createElement('select');
-  [['', 'Todos'], [TIPO_ENTRADA, 'Entrada'], [TIPO_SALIDA, 'Salida']].forEach(([valor, nombre]) => {
+  [['', 'Todos'], [TIPO_ENTRADA, 'Entrada'], [TIPO_SALIDA, 'Salida'], [TIPO_TRASPASO, 'Traspaso entre cajas']].forEach(([valor, nombre]) => {
     const opcion = document.createElement('option');
     opcion.value = valor;
     opcion.textContent = nombre;
@@ -556,6 +587,11 @@ function construirFilaTabla(m, alAlternarDesglose) {
     boton.style.marginLeft = '0.5rem';
     celdaConcepto.appendChild(boton);
   }
+  // Traspaso entre cajas: se ve en la lista, marcado, sin entrada ni salida (no cambia totales ni saldo).
+  if (m.esTraspaso) {
+    fila.className = 'flujo-fila-traspaso';
+    fila.style.cssText = 'font-style:italic;color:#4b5563';
+  }
   if (m.esDesglose) {
     fila.className = 'flujo-fila-desglose';
     fila.style.cssText = 'color:#6b7280;background:#f6f7f9;font-size:0.9em';
@@ -632,9 +668,16 @@ function opcionesTipoManual(direccion) {
   return TIPOS_MANUAL.filter((t) => t.direccion === direccion).map((t) => `<option value="${t.valor}">${t.valor}</option>`).join('');
 }
 
-// Mismas opciones que Gastos (EVE_ANTICIPOS.FORMAS_PAGO); la primera, Efectivo, queda elegida por defecto.
-function formasPago() {
-  return window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro'];
+// Forma de pago: mismas opciones que todos los módulos (EVE_FORMAS_PAGO.FORMAS_PAGO, js/config.js); Efectivo queda elegida por defecto.
+// Traspaso entre cajas: en lugar de forma de pago se elige la dirección (EVE_ANTICIPOS.DIRECCIONES_TRASPASO).
+function alternarCamposTraspaso(prefijo) {
+  const esTraspaso = tipoManualCanonico(document.getElementById(`${prefijo}-tipo`).value) === TIPO_MANUAL_TRASPASO;
+  const forma = document.getElementById(`${prefijo}-forma-pago`);
+  const direccion = document.getElementById(`${prefijo}-direccion`);
+  forma.style.display = esTraspaso ? 'none' : '';
+  forma.required = !esTraspaso;
+  direccion.style.display = esTraspaso ? '' : 'none';
+  direccion.required = esTraspaso;
 }
 
 function crearCamposMovimiento(prefijo) {
@@ -645,14 +688,20 @@ function crearCamposMovimiento(prefijo) {
       <option value="" selected disabled>Tipo de movimiento…</option>
       <optgroup label="Entradas">${opcionesTipoManual(TIPO_ENTRADA)}</optgroup>
       <optgroup label="Salidas">${opcionesTipoManual(TIPO_SALIDA)}</optgroup>
+      <optgroup label="Entre cajas (no cambia el Flujo)">${opcionesTipoManual(TIPO_TRASPASO)}</optgroup>
     </select>
     <input type="text" id="${prefijo}-concepto" placeholder="Concepto">
     <input type="text" id="${prefijo}-contraparte" placeholder="Cliente / Proveedor (opcional)">
     <input type="text" id="${prefijo}-folio" placeholder="Folio (opcional)">
     <input type="number" id="${prefijo}-importe" placeholder="Importe" step="0.01" required>
-    <select id="${prefijo}-forma-pago" title="Forma de pago" required>${formasPago().map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
+    <select id="${prefijo}-forma-pago" title="Forma de pago" required>${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
+    <select id="${prefijo}-direccion" title="Dirección del traspaso" style="display:none">
+      <option value="" selected disabled>Dirección del traspaso…</option>
+      ${window.EVE_FORMAS_PAGO.DIRECCIONES_TRASPASO.map((d) => `<option value="${d}">${d}</option>`).join('')}
+    </select>
     <input type="text" id="${prefijo}-notas" placeholder="Notas (opcional)">
   `;
+  contenedor.querySelector(`#${prefijo}-tipo`).addEventListener('change', () => alternarCamposTraspaso(prefijo));
   return contenedor;
 }
 
@@ -660,7 +709,7 @@ function leerCamposMovimiento(prefijo) {
   const valor = (campo) => document.getElementById(`${prefijo}-${campo}`).value;
   return {
     fecha: valor('fecha'), tipo: valor('tipo'), concepto: valor('concepto'), contraparte: valor('contraparte'),
-    folio: valor('folio'), importe: valor('importe'), formaPago: valor('forma-pago'), notas: valor('notas')
+    folio: valor('folio'), importe: valor('importe'), formaPago: valor('forma-pago'), direccion: valor('direccion'), notas: valor('notas')
   };
 }
 
@@ -674,6 +723,7 @@ async function manejarEnvioFormulario(evento) {
       const id = await window.guardarDato(window.COLECCIONES.FLUJO_MOVIMIENTOS, movimientoManual);
       window.EVE.flujoMovimientos.push({ id, ...movimientoManual });
       document.getElementById('flujo-form').reset();
+      alternarCamposTraspaso('fl');
       document.getElementById('flujo-aviso-anticipo-cliente').style.display = 'none';
       document.getElementById('fl-fecha').value = window.obtenerFechaMexico();
       renderizarVista();
@@ -734,7 +784,7 @@ async function manejarEnvioEdicion(evento) {
       registroId: editandoId,
       accion: 'edicion',
       valorAnterior: anterior
-        ? { fecha: anterior.fecha, tipo: anterior.tipo, concepto: anterior.concepto, contraparte: anterior.contraparte, folio: anterior.folio, importe: anterior.importe, formaPago: anterior.formaPago || '', notas: anterior.notas }
+        ? { fecha: anterior.fecha, tipo: anterior.tipo, concepto: anterior.concepto, contraparte: anterior.contraparte, folio: anterior.folio, importe: anterior.importe, formaPago: anterior.formaPago || '', ...(anterior.direccion ? { direccion: anterior.direccion } : {}), notas: anterior.notas }
         : null,
       valorNuevo: movimientoManual,
       motivo
@@ -794,7 +844,10 @@ function abrirModalEdicion(registro) {
   poner('contraparte', registro.contraparte);
   poner('folio', registro.folio);
   poner('importe', registro.importe);
-  poner('forma-pago', registro.formaPago || 'Efectivo');
+  // Un valor viejo que ya no está en el catálogo («Transferencia») se conserva como opción «(anterior)»: no cambia en silencio.
+  window.EVE_FORMAS_PAGO.elegirFormaPagoEnSelector(document.getElementById('fle-forma-pago'), registro.formaPago);
+  poner('direccion', registro.direccion || '');
+  alternarCamposTraspaso('fle');
   poner('notas', registro.notas);
   document.getElementById('flujo-modal-overlay').classList.add('open');
 }
@@ -819,7 +872,7 @@ async function confirmarEliminar(id) {
       registroId: id,
       accion: 'eliminacion',
       valorAnterior: registro
-        ? { fecha: registro.fecha, tipo: registro.tipo, concepto: registro.concepto, contraparte: registro.contraparte, folio: registro.folio, importe: registro.importe, formaPago: registro.formaPago || '', notas: registro.notas }
+        ? { fecha: registro.fecha, tipo: registro.tipo, concepto: registro.concepto, contraparte: registro.contraparte, folio: registro.folio, importe: registro.importe, formaPago: registro.formaPago || '', ...(registro.direccion ? { direccion: registro.direccion } : {}), notas: registro.notas }
         : null,
       valorNuevo: null,
       motivo

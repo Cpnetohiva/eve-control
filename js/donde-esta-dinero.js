@@ -221,7 +221,7 @@ function renglonesPrincipales(v2) {
     { clave: 'material', titulo: 'Se pagó material', sub: 'Dinero entregado a proveedores', b: v2.material, signo: '−' },
     { clave: 'gastos', titulo: 'Se pagaron gastos', sub: '', b: v2.gastos, signo: '−' }
   ];
-  if (centavos(v2.otros.total) !== 0) filas.push({ clave: 'otros', titulo: 'Otros movimientos', sub: 'Movimientos manuales del Flujo (sin saldo inicial)', b: v2.otros, signo: v2.otros.total < 0 ? '−' : '+' });
+  if (window.EVE_ANTICIPOS.hayOtrosMovimientos(v2)) filas.push({ clave: 'otros', titulo: 'Otros movimientos', sub: 'Movimientos manuales del Flujo (sin saldo inicial; los traspasos entre cajas solo mueven efectivo y bancos)', b: v2.otros, signo: v2.otros.total < 0 ? '−' : '+' });
   filas.push({ clave: 'disponible', titulo: v2.hasta ? `Dinero disponible al ${fecha(v2.hasta)}` : 'Dinero disponible', sub: '', b: v2.disponible, signo: '=' });
   return filas;
 }
@@ -409,7 +409,7 @@ function generarTXT(r) {
   v2.material.detalle.forEach((p) => L.push(`  ${p.proveedor}  Dinero entregado ${moneda(p.dineroEntregado)} (tickets ${moneda(p.pagoTickets)} + anticipo ${moneda(p.quedoAnticipo)})${centavos(p.usoAnticipo) ? ` · Uso de anticipo (sin dinero nuevo) ${moneda(p.usoAnticipo)}` : ''}`));
   L.push('', 'SE PAGARON GASTOS');
   v2.gastos.detalle.forEach((g) => L.push(`  ${fecha(g.fecha)}  ${g.concepto}  ${g.beneficiario}  ${g.formaPago}  ${moneda(g.importe)}`));
-  if (centavos(v2.otros.total) !== 0) {
+  if (window.EVE_ANTICIPOS.hayOtrosMovimientos(v2)) {
     L.push('', 'OTROS MOVIMIENTOS');
     v2.otros.detalle.forEach((o) => L.push(`  ${fecha(o.fecha)}  ${o.tipo}  ${o.concepto}  ${moneda(o.importe)}`));
   }
@@ -453,7 +453,7 @@ async function generarPDF(r) {
   pdf.autoTable({ startY: yv2, head: [['Se cobró', 'Cliente', 'Forma de pago', 'Dinero recibido']], body: v2.cobrado.detalle.map((c) => [fecha(c.fecha), c.cliente, c.formaPago, moneda(c.importe)]), headStyles: { fillColor: marca }, columnStyles: { 3: { halign: 'right' } } });
   pdf.autoTable({ startY: pdf.lastAutoTable.finalY + 4, head: [['Se pagó material', 'Pago tickets', 'Quedó de anticipo', 'Dinero entregado', 'Uso de anticipo (sin dinero nuevo)']], body: v2.material.detalle.map((p) => [p.proveedor, moneda(p.pagoTickets), moneda(p.quedoAnticipo), moneda(p.dineroEntregado), moneda(p.usoAnticipo)]), headStyles: { fillColor: marca }, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
   pdf.autoTable({ startY: pdf.lastAutoTable.finalY + 4, head: [['Se pagaron gastos', 'Concepto', 'Beneficiario', 'Forma de pago', 'Importe']], body: v2.gastos.detalle.map((g) => [fecha(g.fecha), g.concepto, g.beneficiario, g.formaPago, moneda(g.importe)]), headStyles: { fillColor: marca }, columnStyles: { 4: { halign: 'right' } } });
-  if (centavos(v2.otros.total) !== 0) {
+  if (window.EVE_ANTICIPOS.hayOtrosMovimientos(v2)) {
     pdf.autoTable({ startY: pdf.lastAutoTable.finalY + 4, head: [['Otros movimientos', 'Tipo', 'Concepto', 'Importe']], body: v2.otros.detalle.map((o) => [fecha(o.fecha), o.tipo, o.concepto, moneda(o.importe)]), headStyles: { fillColor: marca }, columnStyles: { 3: { halign: 'right' } } });
   }
   pdf.setFont('helvetica', 'bold');

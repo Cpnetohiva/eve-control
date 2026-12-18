@@ -170,7 +170,7 @@ function crearFormulario() {
         <option value="financiamiento">Financiamiento (deuda)</option>
         <option value="inversion">Inversión (compra de activo o mejora)</option>
       </select>
-      <select id="ga-forma-pago" title="Forma de pago" required>${(window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro']).map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
+      <select id="ga-forma-pago" title="Forma de pago" required>${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
       <input type="text" id="ga-notas" placeholder="Notas (opcional)">
     </div>
     <button type="submit" class="btn-primary">Guardar</button>
@@ -240,7 +240,7 @@ function crearModalEdicion() {
           <option value="financiamiento">Financiamiento (deuda)</option>
         <option value="inversion">Inversión (compra de activo o mejora)</option>
         </select>
-        <select id="gae-forma-pago" title="Forma de pago" required>${(window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro']).map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
+        <select id="gae-forma-pago" title="Forma de pago" required>${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
         <input type="text" id="gae-iva-lectura" placeholder="IVA" title="IVA capturado antes; se conserva y no se puede editar" disabled style="display:none">
         <input type="text" id="gae-total" placeholder="Total" disabled style="display:none">
         <input type="text" id="gae-notas" placeholder="Notas (opcional)">
@@ -269,10 +269,9 @@ function abrirModalEdicion(registro) {
   inputIvaLectura.value = conservaIva ? `IVA ${window.formatearMoneda(registro.iva)}` : '';
   inputTotal.value = conservaIva ? `Total ${window.formatearMoneda((Number(registro.montoBase) || 0) + (Number(registro.iva) || 0))}` : '';
   document.getElementById('gae-tipo').value = tipoDeGasto(registro);
-  // Un gasto viejo sin forma de pago se muestra como Efectivo (así cuenta en ¿Dónde está el dinero?); otro valor se agrega si no está.
-  const selectForma = document.getElementById('gae-forma-pago');
-  if (window.agregarOpcionSiArchivado && registro.formaPago) window.agregarOpcionSiArchivado(selectForma, registro.formaPago);
-  selectForma.value = registro.formaPago || 'Efectivo';
+  // Un gasto viejo sin forma de pago se muestra como Efectivo (así cuenta en ¿Dónde está el dinero?); un valor viejo que ya no está en el
+  // catálogo («Transferencia») se conserva como opción «(anterior)».
+  window.EVE_FORMAS_PAGO.elegirFormaPagoEnSelector(document.getElementById('gae-forma-pago'), registro.formaPago);
   document.getElementById('gae-concepto').value = registro.concepto || '';
   document.getElementById('gae-beneficiario').value = registro.beneficiario || '';
   document.getElementById('gae-fecha').value = registro.fecha;
@@ -527,7 +526,7 @@ const COLUMNAS_CAPTURA_GASTOS = [
   { clave: 'fecha', etiqueta: 'Fecha', ancho: '16%', truncar: true, formato: (valor) => window.formatearFecha(valor) },
   { clave: 'beneficiario', etiqueta: 'Beneficiario', ancho: '22%', truncar: false },
   { clave: 'concepto', etiqueta: 'Concepto', ancho: '22%', truncar: false },
-  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '12%', truncar: true, formato: (valor) => valor || 'Efectivo' },
+  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '12%', truncar: true, formato: (valor) => window.EVE_FORMAS_PAGO.etiquetaFormaPago(valor) },
   { clave: 'montoBase', etiqueta: 'Monto Base', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) },
   {
     clave: 'total', etiqueta: 'Total', ancho: '14%', alineacion: 'right', truncar: true,

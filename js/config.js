@@ -901,3 +901,80 @@ window.esProveedorSocio = function (nombre) {
   const clave = limpiar(nombre);
   return !!clave && window.PROVEEDORES_SOCIOS.some((s) => limpiar(s) === clave);
 };
+
+window.EVE_FORMAS_PAGO = (function () {
+// Formas de pago de TODOS los selectores (CxC, CxP, Pagos, Gastos y movimientos manuales del Flujo). El valor guardado es la etiqueta
+// tal cual. Bancos = solo dinero que entra o sale de la cuenta de la empresa («Transferencia empresa»; decisión del 18/12/2026). Una
+// transferencia a o desde la cuenta de un tercero (socio) es efectivo para la empresa («Transferencia terceros»).
+const FORMAS_PAGO = ['Efectivo', 'Transferencia empresa', 'Transferencia terceros', 'Cheque', 'Depósito', 'Otro'];
+
+// Traspaso entre cajas (movimiento manual del Flujo): la dirección se guarda en `direccion` del documento.
+const DIRECCION_BANCOS_A_EFECTIVO = 'Bancos a Efectivo';
+const DIRECCIONES_TRASPASO = [DIRECCION_BANCOS_A_EFECTIVO, 'Efectivo a Bancos'];
+
+function normalizarFormaPago(valor) {
+  return String(valor || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+}
+
+// 'bancos' o 'efectivo' (sin distinguir mayúsculas ni acentos). registro: el documento o el movimiento del Flujo; se lee formaPago y, si
+// no hay, referencia (los cobros de CxC guardan ahí la forma elegida en el modal). El orden importa:
+//  1) si dice «terceros» → efectivo (va primero: «Transferencia terceros» también empieza con «transf»);
+//  2) «Transferencia empresa…», exactamente «Transferencia» (dato viejo sin migrar) o con «SPEI» → bancos;
+//  3) cualquier otro valor, vacío o sin campo → efectivo.
+function clasificarCaja(registro) {
+  const r = registro || {};
+  const valor = normalizarFormaPago(r.formaPago || r.referencia);
+  if (valor.includes('terceros')) return 'efectivo';
+  if (valor.startsWith('transferencia empresa') || valor === 'transferencia' || valor.includes('spei')) return 'bancos';
+  return 'efectivo';
+}
+
+// Texto legible de una forma de pago guardada, para vistas, PDF y Vista para captura. Las opciones del catálogo salen tal cual; los valores
+// viejos en minúsculas de recibos_pago y recibos_pendientes («efectivo», «transferencia», «cheque») salen con su etiqueta («Transferencia»
+// a secas sigue siendo el dato viejo, sin decir empresa ni terceros). Un texto que no se reconoce sale tal cual; vacío = porDefecto.
+function etiquetaFormaPago(valor, porDefecto) {
+  const original = String(valor || '').trim();
+  const v = normalizarFormaPago(original);
+  if (!v) return porDefecto === undefined ? 'Efectivo' : porDefecto;
+  const delCatalogo = FORMAS_PAGO.find((f) => normalizarFormaPago(f) === v);
+  if (delCatalogo) return delCatalogo;
+  if (v === 'transferencia') return 'Transferencia';
+  return original;
+}
+
+// ¿Es una transferencia (de la empresa, de terceros o el dato viejo)? Solo para la captura: pide referencia y comprobante en lugar de
+// firma. No decide la caja (eso es clasificarCaja).
+function esFormaTransferencia(valor) {
+  const v = normalizarFormaPago(valor);
+  return v.startsWith('transf') || v.includes('spei');
+}
+
+// <option> del catálogo para un <select> (Efectivo primero, elegido por defecto).
+function opcionesFormaPagoHTML() {
+  return FORMAS_PAGO.map((f) => `<option value="${f}">${f}</option>`).join('');
+}
+
+// Deja elegido `valor` en un <select> de forma de pago. Si coincide con una opción (sin distinguir mayúsculas ni acentos) elige esa; si es
+// un valor viejo que ya no está en el catálogo («Transferencia», «transferencia»), lo agrega como opción con su texto legible para no
+// cambiarlo en silencio al editar. Vacío = Efectivo.
+function elegirFormaPagoEnSelector(select, valor) {
+  if (!select) return;
+  const opciones = () => Array.from(select.options || []);
+  opciones().filter((o) => o.dataset && o.dataset.anterior === '1').forEach((o) => o.remove());
+  const v = normalizarFormaPago(valor);
+  if (!v) { select.value = FORMAS_PAGO[0]; return; }
+  const opcion = opciones().find((o) => normalizarFormaPago(o.value) === v);
+  if (opcion) { select.value = opcion.value; return; }
+  const nueva = document.createElement('option');
+  nueva.value = String(valor).trim();
+  nueva.textContent = `${etiquetaFormaPago(valor)} (anterior)`;
+  nueva.dataset.anterior = '1';
+  select.appendChild(nueva);
+  select.value = nueva.value;
+}
+
+return {
+  FORMAS_PAGO, DIRECCIONES_TRASPASO, DIRECCION_BANCOS_A_EFECTIVO, normalizarFormaPago, clasificarCaja, etiquetaFormaPago, esFormaTransferencia,
+  opcionesFormaPagoHTML, elegirFormaPagoEnSelector
+};
+})();

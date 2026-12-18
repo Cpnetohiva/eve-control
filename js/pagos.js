@@ -353,13 +353,19 @@ function abrirModalReciboPendiente(recibo) {
     ? 'Puedes pagar más que el recibo; el excedente queda como saldo a favor del proveedor'
     : 'El monto por ticket ya fue definido al generar el recibo en CxP';
   document.getElementById('rp-fecha').value = window.obtenerFechaMexico();
-  const esTransferencia = recibo.formaPago === 'transferencia';
-  document.getElementById('rp-referencia').value = esTransferencia ? 'Transferencia' : 'Efectivo';
-  document.getElementById('rp-transferencia-campos').style.display = esTransferencia ? '' : 'none';
+  // La forma elegida al generar el recibo en CxP solo precarga el selector: la que cuenta es la que se elige aquí al pagar.
+  window.EVE_FORMAS_PAGO.elegirFormaPagoEnSelector(document.getElementById('rp-referencia'), recibo.formaPago);
   document.getElementById('rp-referencia-transferencia').value = '';
   document.getElementById('rp-comprobante-transferencia').value = '';
-  document.getElementById('rp-confirmar').textContent = esTransferencia ? 'Confirmar pago' : 'Confirmar pago y firmar';
+  actualizarCamposFormaReciboPendiente();
   document.getElementById('rp-modal-overlay').classList.add('open');
+}
+
+// Transferencia (empresa, terceros o el dato viejo): pide referencia y comprobante en lugar de firma.
+function actualizarCamposFormaReciboPendiente() {
+  const esTransferencia = window.EVE_FORMAS_PAGO.esFormaTransferencia(document.getElementById('rp-referencia').value);
+  document.getElementById('rp-transferencia-campos').style.display = esTransferencia ? '' : 'none';
+  document.getElementById('rp-confirmar').textContent = esTransferencia ? 'Confirmar pago' : 'Confirmar pago y firmar';
 }
 
 function cerrarModalReciboPendiente() {
@@ -382,11 +388,7 @@ function crearModalReciboPendiente() {
       <div class="form-grid" style="margin-top:0.75rem">
         <input type="number" id="rp-monto" placeholder="Monto a pagar" step="0.01" min="0.01">
         <input type="date" id="rp-fecha">
-        <select id="rp-referencia">
-          <option value="Efectivo">Efectivo</option>
-          <option value="Transferencia">Transferencia</option>
-          <option value="Cheque">Cheque</option>
-        </select>
+        <select id="rp-referencia" title="Forma de pago">${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
       </div>
       <div id="rp-transferencia-campos" style="display:none;margin-top:0.75rem">
         <input type="text" id="rp-referencia-transferencia" placeholder="Referencia / folio de la transferencia">
@@ -401,6 +403,7 @@ function crearModalReciboPendiente() {
   `;
   overlay.querySelector('#rp-confirmar').addEventListener('click', manejarConfirmarReciboPendiente);
   overlay.querySelector('#rp-cancelar').addEventListener('click', () => cerrarModalReciboPendiente());
+  overlay.querySelector('#rp-referencia').addEventListener('change', actualizarCamposFormaReciboPendiente);
   return overlay;
 }
 
@@ -484,9 +487,11 @@ async function manejarConfirmarReciboPendiente() {
     window.showError('La fecha es obligatoria');
     return;
   }
+  // La forma que cuenta: se guarda en pagos.formaPago de cada documento y en el recibo final (EVE_FORMAS_PAGO.clasificarCaja).
   const referencia = document.getElementById('rp-referencia').value;
+  const formaPago = referencia;
   const registradoPor = (window.EVE.currentUser && window.EVE.currentUser.username) || 'Admin';
-  const esTransferencia = reciboPendienteSeleccionado.formaPago === 'transferencia';
+  const esTransferencia = window.EVE_FORMAS_PAGO.esFormaTransferencia(formaPago);
   let referenciaTransferencia = '';
   let archivoComprobante = null;
   if (esTransferencia) {
@@ -556,7 +561,8 @@ async function manejarConfirmarReciboPendiente() {
           iva: window.calcularIvaProrrateado(montoAsignado, cxp.total, cxp.iva),
           fecha,
           origen: 'recibo_pendiente',
-          grupoPagoId
+          grupoPagoId,
+          formaPago
         };
         const idPago = await window.guardarDato('pagos', registroPago);
         insertarRegistroEnMemoria({ id: idPago, ...registroPago, fechaRegistro: new Date().toISOString() });
@@ -594,7 +600,8 @@ async function manejarConfirmarReciboPendiente() {
               fecha,
               origen: 'anticipo',
               revertido: false,
-              grupoPagoId
+              grupoPagoId,
+              formaPago
             };
             const idAnticipo = await window.guardarDato('pagos', registroAnticipo);
             insertarRegistroEnMemoria({ id: idAnticipo, ...registroAnticipo, fechaRegistro: new Date().toISOString() });
@@ -618,7 +625,7 @@ async function manejarConfirmarReciboPendiente() {
           anticipo: anticipoRegistrado,
           dineroEntregado: dineroEntregadoRecibo(totalAplicado, anticipoRegistrado),
           fecha,
-          formaPago: 'transferencia',
+          formaPago,
           referenciaTransferencia,
           registradoPor,
           timestamp: new Date().toISOString()
@@ -640,7 +647,8 @@ async function manejarConfirmarReciboPendiente() {
           anticipo: anticipoRegistrado,
           fecha,
           grupoPagoId,
-          registradoPor
+          registradoPor,
+          formaPago
         };
         abrirModalFirmaPendiente();
       }
@@ -709,7 +717,7 @@ async function manejarGuardarFirmaPendiente() {
         anticipo: contextoFirmaPendiente.anticipo,
         dineroEntregado: dineroEntregadoRecibo(contextoFirmaPendiente.totalPago, contextoFirmaPendiente.anticipo),
         fecha: contextoFirmaPendiente.fecha,
-        formaPago: 'efectivo',
+        formaPago: contextoFirmaPendiente.formaPago || 'Efectivo',
         firmaBase64: padFirmaPendienteActual.obtenerBase64(),
         registradoPor: contextoFirmaPendiente.registradoPor,
         timestamp: new Date().toISOString()
@@ -886,7 +894,7 @@ function crearFormulario() {
       <input type="number" id="pg-precio" placeholder="Precio/Kg" step="0.01" required>
       <input type="number" id="pg-pagado" placeholder="Pagado" step="0.01" required>
       <input type="date" id="pg-fecha" required>
-      <select id="pg-forma-pago" title="Forma de pago" required>${(window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro']).map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
+      <select id="pg-forma-pago" title="Forma de pago" required>${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
       <input type="text" id="pg-total" placeholder="Total" disabled>
       <input type="text" id="pg-nota" placeholder="Nota (requerida si el ticket no está en CxP)">
       <label><input type="checkbox" id="pg-saldo-inicial"> Abono a saldo inicial</label>
@@ -1369,7 +1377,7 @@ const COLUMNAS_CAPTURA_PAGOS = [
     formato: (valor, fila) => (fila && fila.abonoSaldoInicial ? `${valor} (Abono a saldo inicial)` : valor)
   },
   { clave: 'ticket', etiqueta: 'Ticket', ancho: '14%', truncar: true },
-  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '14%', truncar: true, formato: (valor) => valor || '—' },
+  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '14%', truncar: true, formato: (valor) => window.EVE_FORMAS_PAGO.etiquetaFormaPago(valor, '—') },
   {
     clave: 'pagado', etiqueta: 'Monto', ancho: '14%', alineacion: 'right', truncar: true,
     formato: (valor) => window.formatearMoneda(valor)

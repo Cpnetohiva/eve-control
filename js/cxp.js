@@ -3080,21 +3080,20 @@ function idsGrupoPagoDiasCxP(dias) {
   return ids;
 }
 
-// 'Efectivo', 'Transferencia', 'Uso de anticipo (sin dinero nuevo)' o, si el día mezcla formas, 'Efectivo $X · Uso de anticipo $Y'. Lo que no se
-// pueda determinar (sin grupoPagoId, sin recibo o con la lectura fallida) cuenta como 'N/D'.
-// porGrupo: Map grupoPagoId -> 'efectivo' | 'transferencia'.
+// 'Efectivo', 'Transferencia empresa', 'Uso de anticipo (sin dinero nuevo)' o, si el día mezcla formas, 'Efectivo $X · Uso de anticipo $Y'. Lo
+// que no se pueda determinar (sin grupoPagoId, sin recibo o con la lectura fallida) cuenta como 'N/D'.
+// porGrupo: Map grupoPagoId -> forma guardada en el recibo (del catálogo o el valor viejo en minúsculas: 'efectivo', 'transferencia').
 function desglosarFormasPagoDiaCxP(dia, porGrupo) {
-  const etiquetas = { efectivo: 'Efectivo', transferencia: 'Transferencia', cheque: 'Cheque' };
-  const sumas = new Map([['Efectivo', 0], ['Transferencia', 0], ['Cheque', 0], ['Uso de anticipo', 0], ['N/D', 0]]);
+  const sumas = new Map([...window.EVE_FORMAS_PAGO.FORMAS_PAGO, 'Transferencia', 'Uso de anticipo', 'N/D'].map((e) => [e, 0]));
   dia.grupos.forEach((g) => {
     let etiqueta;
     if (g.saldoAFavor) {
       etiqueta = 'Uso de anticipo';
     } else {
       const forma = g.grupoPagoId && porGrupo ? porGrupo.get(g.grupoPagoId) : null;
-      etiqueta = etiquetas[forma] || 'N/D';
+      etiqueta = forma ? window.EVE_FORMAS_PAGO.etiquetaFormaPago(forma) : 'N/D';
     }
-    sumas.set(etiqueta, sumas.get(etiqueta) + Math.round(g.monto * 100));
+    sumas.set(etiqueta, (sumas.get(etiqueta) || 0) + Math.round(g.monto * 100));
   });
   const usadas = Array.from(sumas.entries()).filter(([, centavos]) => centavos > 0);
   if (usadas.length === 0) return 'N/D';
@@ -3121,7 +3120,7 @@ function cargarFormasPagoProveedorCxP(proveedor, ids) {
     const porGrupo = new Map();
     snapshot.docs.forEach((doc) => {
       const recibo = doc.data();
-      if (recibo.grupoPagoId && (recibo.formaPago === 'efectivo' || recibo.formaPago === 'transferencia' || recibo.formaPago === 'cheque')) {
+      if (recibo.grupoPagoId && recibo.formaPago) {
         porGrupo.set(recibo.grupoPagoId, recibo.formaPago);
       }
     });
@@ -3788,10 +3787,8 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
 
     const selectFormaPago = document.createElement('select');
     selectFormaPago.id = 'cxp-forma-pago';
-    selectFormaPago.innerHTML = `
-      <option value="efectivo">Efectivo</option>
-      <option value="transferencia">Transferencia</option>
-    `;
+    selectFormaPago.title = 'Forma de pago (solo precarga el pago en Pagos)';
+    selectFormaPago.innerHTML = window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML();
     filaRecibo.appendChild(selectFormaPago);
 
     const btnGenerarRecibo = document.createElement('button');
@@ -3965,11 +3962,7 @@ function crearModalPago() {
         <datalist id="cxp-modal-tickets"></datalist>
         <input type="number" id="cxp-modal-monto" placeholder="Monto" step="0.01" min="0.01" required>
         <input type="date" id="cxp-modal-fecha" required>
-        <select id="cxp-modal-referencia">
-          <option value="Efectivo">Efectivo</option>
-          <option value="Transferencia">Transferencia</option>
-          <option value="Cheque">Cheque</option>
-        </select>
+        <select id="cxp-modal-referencia" title="Forma de pago">${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
         <button type="submit" id="cxp-modal-guardar" class="btn-primary">Guardar</button>
         <button type="button" id="cxp-modal-cancelar" class="btn-secondary">Cancelar</button>
       </form>
@@ -4090,11 +4083,10 @@ async function manejarEnvioPago(evento) {
 let contextoComprobanteCxP = null;
 let padFirmaComprobanteCxP = null;
 
+// Forma de pago del recibo (recibos_pago.formaPago) = la opción del catálogo elegida en cxp-modal-referencia, tal cual. Un valor viejo
+// ('transferencia', 'cheque') sale con su texto legible; vacío = Efectivo.
 function formaPagoDesdeReferenciaCxP(referencia) {
-  const r = String(referencia || '').toLowerCase();
-  if (r === 'transferencia') return 'transferencia';
-  if (r === 'cheque') return 'cheque';
-  return 'efectivo';
+  return window.EVE_FORMAS_PAGO.etiquetaFormaPago(referencia);
 }
 
 function crearModalComprobantePagoCxP() {
@@ -4128,7 +4120,7 @@ function abrirModalComprobantePagoCxP(recibo, referencia) {
   contextoComprobanteCxP = { ...recibo, formaPago };
   const anticipo = Number(recibo.anticipo) || 0;
   overlay.querySelector('#cxp-comprobante-resumen').textContent = `${recibo.proveedor} · Dinero entregado ${window.formatearMoneda(recibo.dineroEntregado)} = Pago tickets ${window.formatearMoneda(recibo.totalPago)} + Quedó de anticipo ${window.formatearMoneda(anticipo)}`;
-  const esTransferencia = formaPago === 'transferencia';
+  const esTransferencia = window.EVE_FORMAS_PAGO.esFormaTransferencia(formaPago);
   overlay.querySelector('#cxp-comprobante-transferencia').style.display = esTransferencia ? '' : 'none';
   overlay.querySelector('#cxp-comprobante-referencia').value = '';
   overlay.querySelector('#cxp-comprobante-archivo').value = '';
@@ -4152,7 +4144,8 @@ function cerrarModalComprobantePagoCxP() {
 async function manejarGuardarComprobantePagoCxP() {
   if (!contextoComprobanteCxP) return;
   const recibo = { ...contextoComprobanteCxP };
-  if (recibo.formaPago === 'transferencia') {
+  const esTransferencia = window.EVE_FORMAS_PAGO.esFormaTransferencia(recibo.formaPago);
+  if (esTransferencia) {
     const referencia = document.getElementById('cxp-comprobante-referencia').value.trim();
     if (!referencia) { window.showError('La referencia de la transferencia es obligatoria'); return; }
     recibo.referenciaTransferencia = referencia;
@@ -4164,7 +4157,7 @@ async function manejarGuardarComprobantePagoCxP() {
   await window.protegerContraDobleRegistro('cxp-recibo-pago-general', async () => {
     const restaurarBoton = window.marcarBotonGuardando(boton);
     try {
-      if (recibo.formaPago === 'transferencia') {
+      if (esTransferencia) {
         const input = document.getElementById('cxp-comprobante-archivo');
         const archivo = input.files && input.files[0] ? input.files[0] : null;
         if (archivo && window.EVE_PAGOS && window.EVE_PAGOS.comprimirImagenComprobante) {
@@ -4318,7 +4311,7 @@ async function manejarGenerarReciboPendiente(proveedor, cuentasVisibles) {
       const fechaGeneracion = new Date().toISOString();
       const generadoPor = usuarioActual();
       const selectFormaPago = document.getElementById('cxp-forma-pago');
-      const formaPago = selectFormaPago ? selectFormaPago.value : 'efectivo';
+      const formaPago = selectFormaPago ? selectFormaPago.value : 'Efectivo';
       const recibo = { proveedor, tickets, montoTotal, fechaGeneracion, generadoPor, estado: 'pendiente_pago', formaPago };
       const idRecibo = await window.guardarDato('recibos_pendientes', recibo);
       if (window.EVE.recibosPendientes) {
@@ -4377,7 +4370,7 @@ window.EVE_CXP.textoFechaRecibo = textoFechaRecibo;
 // El PDF se genera al vuelo desde recibos_pago: no hay PDF almacenado que regenerar.
 function generarPDFRecibo(recibo, final) {
   const firmado = !!recibo.firmaBase64;
-  const esTransferenciaFinal = final === true && recibo.formaPago === 'transferencia';
+  const esTransferenciaFinal = final === true && !recibo.firmaBase64 && window.EVE_FORMAS_PAGO.esFormaTransferencia(recibo.formaPago);
   const esFinal = firmado || esTransferenciaFinal;
   const formatoNuevo = esFinal && !!window.EVE_ANTICIPOS && window.EVE_ANTICIPOS.usaFormatoNuevo(recibo);
 
@@ -4390,7 +4383,7 @@ function generarPDFRecibo(recibo, final) {
   y += 6;
   pdf.text(`Fecha: ${esFinal ? textoFechaRecibo(recibo) : window.formatearFecha(recibo.fecha)}`, 14, y);
   y += 6;
-  const etiquetaFormaPago = recibo.formaPago === 'transferencia' ? 'Transferencia' : (recibo.formaPago === 'cheque' ? 'Cheque' : 'Efectivo');
+  const etiquetaFormaPago = window.EVE_FORMAS_PAGO.etiquetaFormaPago(recibo.formaPago);
   pdf.text(`Forma de pago: ${etiquetaFormaPago}`, 14, y);
   y += 10;
 

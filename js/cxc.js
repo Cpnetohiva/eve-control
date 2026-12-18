@@ -1537,11 +1537,7 @@ function crearModalPago() {
         <div id="cxc-modal-preview"></div>
         <input type="date" id="cxc-modal-fecha" required>
         <input type="text" id="cxc-modal-referencia-deposito" placeholder="Referencia de depósito (opcional)">
-        <select id="cxc-modal-referencia">
-          <option value="Efectivo">Efectivo</option>
-          <option value="Transferencia">Transferencia</option>
-          <option value="Cheque">Cheque</option>
-        </select>
+        <select id="cxc-modal-referencia" title="Forma de pago">${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
         <button type="submit" id="cxc-modal-guardar" class="btn-primary">Guardar</button>
         <button type="button" id="cxc-modal-cancelar" class="btn-secondary">Cancelar</button>
       </form>
@@ -1679,11 +1675,7 @@ function crearModalAnticipo() {
         <datalist id="cxc-anticipo-clientes"></datalist>
         <input type="number" id="cxc-anticipo-monto" placeholder="Monto" step="0.01" min="0.01" required>
         <input type="date" id="cxc-anticipo-fecha" required>
-        <select id="cxc-anticipo-referencia">
-          <option value="Efectivo">Efectivo</option>
-          <option value="Transferencia">Transferencia</option>
-          <option value="Cheque">Cheque</option>
-        </select>
+        <select id="cxc-anticipo-referencia" title="Forma de pago">${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
         <input type="text" id="cxc-anticipo-nota" placeholder="Nota (opcional)">
         <button type="submit" id="cxc-anticipo-guardar" class="btn-primary">Guardar</button>
         <button type="button" id="cxc-anticipo-cancelar" class="btn-secondary">Cancelar</button>

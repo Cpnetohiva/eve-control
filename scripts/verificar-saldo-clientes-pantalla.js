@@ -237,7 +237,7 @@ const llenarAnticipo = async (page, { cliente, monto, nota = '' }) => {
   await page.waitForSelector('#cxc-anticipo-overlay.open');
   await page.fill('#cxc-anticipo-cliente', cliente);
   await page.fill('#cxc-anticipo-monto', String(monto));
-  await page.selectOption('#cxc-anticipo-referencia', 'Transferencia');
+  await page.selectOption('#cxc-anticipo-referencia', 'Transferencia empresa');
   if (nota) await page.fill('#cxc-anticipo-nota', nota);
 };
 
@@ -296,7 +296,7 @@ caso('anticipo a un cliente SIN tarjeta (ABRAHAM): se registra, aparece su tarje
   const r = await page.evaluate(() => ({
     cobros: [...window.guardado.cobros.values()], cliente: window.guardado.clientes.get('ABRAHAM'), cerrado: !document.querySelector('#cxc-anticipo-overlay.open')
   }));
-  igual([r.cobros.length, r.cobros[0].origen, r.cobros[0].cxcId, r.cobros[0].pagado, r.cobros[0].referencia, r.cobros[0].nota], [1, 'anticipo', '', 1696, 'Transferencia', 'sobrante venta V-2026-053'], 'cobro anticipo');
+  igual([r.cobros.length, r.cobros[0].origen, r.cobros[0].cxcId, r.cobros[0].pagado, r.cobros[0].referencia, r.cobros[0].nota], [1, 'anticipo', '', 1696, 'Transferencia empresa', 'sobrante venta V-2026-053'], 'cobro anticipo');
   igual([r.cliente.saldoAFavor[0].monto, r.cliente.saldoAFavor[0].motivo, r.cliente.saldoAFavor[0].grupoPagoId === r.cobros[0].grupoPagoId, r.cerrado], [1696, 'Anticipo de cliente: sobrante venta V-2026-053', true, true], 'movimiento positivo, mismo grupoPagoId y modal cerrado');
   afirmar(t.includes('Total por Cobrar General: $1,000.00'), 'Total por Cobrar General no cambia');
   await page.close();

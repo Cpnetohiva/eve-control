@@ -97,7 +97,7 @@ caso('(a)+(b) pago general de CxP simulado: recibo con firma, dineroEntregado, P
   await page.click('#cxp-comprobante-guardar');
   await page.waitForFunction(() => window.__docs.recibos_pago.length === 1);
   const recibo = await page.evaluate(() => window.__docs.recibos_pago[0]);
-  igual([recibo.proveedor, recibo.totalPago, recibo.anticipo, recibo.dineroEntregado, recibo.formaPago, recibo.origen], ['JUANA', 4300, 700, 5000, 'efectivo', 'cxp_pago_general'], 'documento en recibos_pago');
+  igual([recibo.proveedor, recibo.totalPago, recibo.anticipo, recibo.dineroEntregado, recibo.formaPago, recibo.origen], ['JUANA', 4300, 700, 5000, 'Efectivo', 'cxp_pago_general'], 'documento en recibos_pago');
   igual(recibo.tickets.map((t) => [t.ticket, t.monto, t.saldo]), [['1859', 2800, 0], ['1860', 1500, 0]], 'tickets del recibo');
   afirmar(String(recibo.firmaBase64).startsWith('data:image/png'), 'firma guardada');
   igual(recibo.grupoPagoId, await page.evaluate(() => window.__resultado.grupoPagoId), 'mismo grupoPagoId que los pagos');
@@ -129,7 +129,7 @@ caso('(a) transferencia: referencia obligatoria, sin firma, formaPago transferen
   await page.click('#cxp-comprobante-guardar');
   await page.waitForFunction(() => window.__docs.recibos_pago.length === 1);
   const recibo = await page.evaluate(() => window.__docs.recibos_pago[0]);
-  igual([recibo.formaPago, recibo.referenciaTransferencia, recibo.dineroEntregado, recibo.anticipo], ['transferencia', 'SPEI 123', 2800, 0], 'recibo de transferencia');
+  igual([recibo.formaPago, recibo.referenciaTransferencia, recibo.dineroEntregado, recibo.anticipo], ['Transferencia', 'SPEI 123', 2800, 0], 'recibo de transferencia');
 });
 
 caso('(a) manejarEnvioPago abre el recibo en los dos caminos (pago general y pago a un ticket)', async () => {

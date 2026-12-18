@@ -245,6 +245,34 @@ caso('v2: cobrado, material, gastos, otros y disponible (efectivo / bancos) idé
   igual(dash.errores, [], 'errores en el dashboard');
 });
 
+// Formas de pago del 18/12/2026 y traspaso entre cajas: el dashboard da lo mismo que EVE Control y muestra el traspaso como informativo.
+function datosFormasNuevas() {
+  const e = datosV2();
+  e.cobros[1].referencia = 'Transferencia terceros';
+  e.cobros.push({ id: 'c4', cliente: 'ENVASES PLASTICOS', pagado: 7000, iva: 0, fecha: '2026-12-10', referencia: 'Transferencia empresa', grupoPagoId: 'gc4', origen: 'cxc_cobro_general' });
+  e.flujo.push({ id: 't1', tipo: 'Traspaso entre cajas', direccion: 'Bancos a Efectivo', importe: 3000, fecha: '2026-12-11', concepto: 'Retiro' });
+  return e;
+}
+
+caso('formas nuevas y traspaso entre cajas: idénticos a EVE Control; el traspaso se lista como informativo y no cambia el total', async (browser) => {
+  const eve = await paginaEVE(browser, datosFormasNuevas());
+  const dash = await paginaDashboard(browser, datosFormasNuevas());
+  const f = { periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' };
+  const a = await eve.evaluate((filtros) => window.EVE_DONDE_DINERO.calcularReporte(window.__recibos, filtros).v2, f);
+  const b = await dash.evaluate((filtros) => { const r = window.__dash.dedCalcular(DB, filtros, HOY); return window.__dash.dedV2(DB, { desde: r.desde, hasta: r.hasta }); }, f);
+  igual(resumenV2(b), resumenV2(a), 'mismas cifras');
+  afirmar(a.flujo.cuadra, 'cuadra con el acumulado del Flujo');
+  const sinTraspaso = await paginaEVE(browser, { ...datosFormasNuevas(), flujo: datosFormasNuevas().flujo.filter((m) => m.id !== 't1') });
+  const c = await sinTraspaso.evaluate((filtros) => window.EVE_DONDE_DINERO.calcularReporte(window.__recibos, filtros).v2, f);
+  igual([a.disponible.total, a.disponible.efectivo - c.disponible.efectivo, c.disponible.bancos - a.disponible.bancos], [c.disponible.total, 3000, 3000], 'el traspaso solo mueve 3,000 de bancos a efectivo');
+  const html = await dash.evaluate(() => { window.__dash.filtros({ periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' }); window.__dash.rDondeDinero();
+    return document.querySelector('.ded2-otros') ? document.querySelector('.ded2-otros').textContent : ''; });
+  afirmar(html.includes('Traspaso entre cajas (informativo)') && html.includes('Bancos a Efectivo'), `detalle de Otros en el dashboard: ${html.slice(0, 300)}`);
+  const cobrado = await dash.evaluate(() => document.querySelector('.ded2-cobrado').textContent);
+  afirmar(cobrado.includes('Transferencia terceros') && cobrado.includes('Transferencia empresa'), 'formas nuevas en el detalle de Se cobró');
+  igual(dash.errores, [], 'errores en el dashboard');
+});
+
 caso('diciembre 01/12 a 13/12 en el dashboard: cifras de la Tarea 2 y JOSE ENRIQUE unificado', async (browser) => {
   const dash = await paginaDashboard(browser, datosCrudos());
   const r = await dash.evaluate(() => window.__dash.dedCalcular(DB, { periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' }, HOY));

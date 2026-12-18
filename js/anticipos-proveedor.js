@@ -700,19 +700,10 @@ function ivaPagosPeriodo(pagos, desde, hasta, proveedor) {
 }
 
 // ===== ¿Dónde está el dinero? v2: cobrado, material, gastos, otros y disponible en efectivo y bancos =====
-// Formas de pago que se capturan en los formularios (Gastos, Pagos). El valor guardado es la etiqueta tal cual.
-const FORMAS_PAGO = ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro'];
-
-// 'bancos' SOLO si la forma de pago es transferencia (sin distinguir mayúsculas ni acentos; acepta «transf», «transferencia bancaria»,
-// «SPEI»); cualquier otro valor, vacío o sin campo es 'efectivo'. registro: el documento o el movimiento del Flujo; se lee formaPago y,
-// si no hay, referencia (los cobros de CxC guardan ahí la forma elegida en el modal).
-function clasificarCaja(registro) {
-  const r = registro || {};
-  const valor = String(r.formaPago || r.referencia || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  if (!valor) return 'efectivo';
-  if (/^transf/.test(valor) || /\bspei\b/.test(valor)) return 'bancos';
-  return 'efectivo';
-}
+// Catálogo de formas de pago, regla de cajas (efectivo / bancos) y traspasos entre cajas: viven en js/config.js (window.EVE_FORMAS_PAGO),
+// que todos los módulos y el Dashboard Ejecutivo cargan primero. Aquí solo se usan y se vuelven a exportar (mismas referencias).
+const { FORMAS_PAGO, DIRECCIONES_TRASPASO, DIRECCION_BANCOS_A_EFECTIVO, clasificarCaja, etiquetaFormaPago, esFormaTransferencia, opcionesFormaPagoHTML,
+  elegirFormaPagoEnSelector } = window.EVE_FORMAS_PAGO;
 
 // datos: {
 //   movimientosFlujo: salida de EVE_FLUJO.construirMovimientosFlujo (la misma fuente del Flujo: cobros sin IVA, pagos de tickets sin IVA y
@@ -742,7 +733,7 @@ function calcularDondeEstaElDinero(desde, hasta, datos) {
   const otros = bloque();
   const cobros = new Map();
   const proveedores = new Map();
-  const etiquetaForma = (m) => (clasificarCaja(m) === 'bancos' ? 'Transferencia' : (String(m.formaPago || m.referencia || '').trim() || 'Efectivo'));
+  const etiquetaForma = (m) => etiquetaFormaPago(m.formaPago || m.referencia);
   const esAgrupada = (m) => !!m && (m.origen === 'cobro_agrupado' || m.origen === 'recibo') && Array.isArray(m.detalle);
   const movimientos = [];
   (d.movimientosFlujo || []).forEach((m) => { if (esAgrupada(m)) movimientos.push(...m.detalle); else movimientos.push(m); });
@@ -752,6 +743,19 @@ function calcularDondeEstaElDinero(desde, hasta, datos) {
     const f = normalizarFecha(m.fecha);
     const entradaC = centavos(m.entrada);
     const salidaC = centavos(m.salida);
+    // Traspaso entre cajas (movimiento manual del Flujo, sin entrada ni salida): solo pasa el importe de una caja a la otra. Antes del
+    // periodo ajusta el dinero de arranque; en el periodo va a Otros movimientos (efectivo y bancos cambian, el total no) y se lista
+    // como informativo.
+    if (m.esTraspaso) {
+      const importeC = centavos(m.importeTraspaso);
+      const haciaEfectivoC = m.direccionTraspaso === DIRECCION_BANCOS_A_EFECTIVO ? importeC : -importeC;
+      if (f && ini && f < ini) { inicio.efectivoC += haciaEfectivoC; inicio.bancosC -= haciaEfectivoC; return; }
+      if (!enRango(m.fecha)) return;
+      otros.efectivoC += haciaEfectivoC;
+      otros.bancosC -= haciaEfectivoC;
+      otros.detalle.push({ fecha: f, tipo: 'Traspaso entre cajas (informativo)', concepto: m.concepto || '', contraparte: m.contraparte || '', importe: pesos(importeC), caja: 'traspaso', formaPago: m.direccionTraspaso || '', informativo: true });
+      return;
+    }
     // Antes del periodo: todo suma al dinero de arranque (es el acumulado del Flujo al día anterior). Después de `hasta`: no cuenta.
     if (f && ini && f < ini) { sumar(inicio, m, entradaC - salidaC); return; }
     if (!enRango(m.fecha)) return;
@@ -822,6 +826,13 @@ function calcularDondeEstaElDinero(desde, hasta, datos) {
   };
 }
 
+// ¿Se muestra el renglón «Otros movimientos»? Sí si mueve dinero en alguna caja (un traspaso deja el total en 0 pero cambia efectivo y
+// bancos) o si tiene algo que listar. Lo usan la pantalla de EVE Control y el Dashboard Ejecutivo.
+function hayOtrosMovimientos(v2) {
+  const o = (v2 && v2.otros) || {};
+  return centavos(o.total) !== 0 || centavos(o.efectivo) !== 0 || centavos(o.bancos) !== 0 || (Array.isArray(o.detalle) && o.detalle.length > 0);
+}
+
 // Disponible del reporte contra el ACUMULADO del Flujo al cierre del periodo (EVE_FLUJO.calcularAcumuladoAlCierre de la lista completa de
 // movimientos, con fechaFinal = hasta). fechaCierre: AAAA-MM-DD del cierre (para el texto). Cualquier centavo de diferencia se muestra.
 function compararDisponibleConFlujo(disponibleTotal, acumuladoFlujo, fechaCierre) {
@@ -831,7 +842,13 @@ function compararDisponibleConFlujo(disponibleTotal, acumuladoFlujo, fechaCierre
 
 window.EVE_ANTICIPOS = {
   FORMAS_PAGO,
+  DIRECCIONES_TRASPASO,
   clasificarCaja,
+  etiquetaFormaPago,
+  esFormaTransferencia,
+  opcionesFormaPagoHTML,
+  elegirFormaPagoEnSelector,
+  hayOtrosMovimientos,
   calcularDondeEstaElDinero,
   compararDisponibleConFlujo,
   FECHA_FORMATO_NUEVO,

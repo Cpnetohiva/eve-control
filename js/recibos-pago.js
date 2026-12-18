@@ -1,8 +1,8 @@
 (function () {
 
+// Texto legible: opciones del catálogo tal cual y valores viejos en minúsculas con su etiqueta; sin forma = Efectivo.
 function formatearFormaPago(recibo) {
-  if (recibo.formaPago === 'transferencia') return 'Transferencia';
-  return recibo.formaPago === 'cheque' ? 'Cheque' : 'Efectivo';
+  return window.EVE_FORMAS_PAGO.etiquetaFormaPago(recibo.formaPago);
 }
 
 async function cargarRecibosPago() {

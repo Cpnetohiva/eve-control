@@ -179,7 +179,7 @@ caso('Movimiento manual: alta desde el formulario (se guarda con usuario y fecha
   afirmar(await page.isVisible('#flujo-form'), 'el formulario es visible con escritura');
   igual(await page.inputValue('#fl-tipo'), '', 'el tipo no viene preseleccionado');
   igual(await page.$$eval('#fl-tipo option:not([disabled])', (os) => os.map((o) => o.value)),
-    ['Saldo inicial', 'Aportación o préstamo', 'Disposición de crédito', 'Anticipo de cliente', 'Otra entrada', 'Anticipo a proveedor', 'Retiro o devolución a socio', 'Inversión en activo', 'Otra salida'], 'tipos disponibles');
+    ['Saldo inicial', 'Aportación o préstamo', 'Disposición de crédito', 'Anticipo de cliente', 'Otra entrada', 'Anticipo a proveedor', 'Retiro o devolución a socio', 'Inversión en activo', 'Otra salida', 'Traspaso entre cajas'], 'tipos disponibles');
   await page.selectOption('#fl-tipo', 'Otra entrada');
   await page.fill('#fl-concepto', 'Aportación socio');
   await page.fill('#fl-contraparte', 'SOCIO');

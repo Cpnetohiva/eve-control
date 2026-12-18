@@ -28,14 +28,13 @@ function normalizarClienteCobro(nombre) {
   return typeof window.normalizarCliente === 'function' ? window.normalizarCliente(nombre) : texto(nombre).toUpperCase();
 }
 
-// 'Efectivo' | 'Transferencia' | 'Cheque' | texto libre. `referencia` guarda la forma de pago elegida en el modal de CxC.
+// Opción del catálogo (EVE_ANTICIPOS.FORMAS_PAGO), 'Transferencia' (dato viejo) o texto libre. `referencia` guarda la forma de pago
+// elegida en el modal de CxC.
 function formaPagoCobro(cobro) {
-  const valor = texto(cobro && (cobro.formaPago || cobro.referencia));
-  const minus = valor.toLowerCase();
-  if (minus.startsWith('efectivo')) return 'Efectivo';
-  if (minus.startsWith('transfer')) return 'Transferencia';
-  if (minus.startsWith('cheque')) return 'Cheque';
-  return valor || 'Sin forma de pago';
+  const valor = cobro && (cobro.formaPago || cobro.referencia);
+  // Sin js/config.js cargado (pruebas del motor aisladas) se usa el texto guardado tal cual.
+  if (!window.EVE_FORMAS_PAGO) return texto(valor) || 'Sin forma de pago';
+  return window.EVE_FORMAS_PAGO.etiquetaFormaPago(valor, 'Sin forma de pago');
 }
 
 function msRegistro(registro) {

@@ -77,7 +77,8 @@ const tres = (b) => [b.total, b.efectivo, b.bancos];
 caso('clasificarCaja: solo transferencia (transf, SPEI, mayúsculas, acentos) es bancos; lo demás o sin campo, efectivo', () => {
   const w = motor();
   const c = (r) => w.EVE_ANTICIPOS.clasificarCaja(r);
-  igual(['Transferencia', 'TRANSFERENCIA', 'transf', 'Transf. BBVA', 'SPEI', 'pago spei', 'transferéncia'].map((f) => c({ formaPago: f })), Array(7).fill('bancos'), 'variantes de transferencia');
+  igual(['Transferencia', 'TRANSFERENCIA', 'Transferencia empresa', 'SPEI', 'pago spei', 'transferéncia'].map((f) => c({ formaPago: f })), Array(6).fill('bancos'), 'variantes de transferencia');
+  igual(['transf', 'Transf. BBVA', 'Transferencia terceros'].map((f) => c({ formaPago: f })), Array(3).fill('efectivo'), 'desde el 18/12/2026: transf a secas y terceros son efectivo');
   igual(['Efectivo', 'Cheque', 'Depósito', 'Otro', '', '   '].map((f) => c({ formaPago: f })), Array(6).fill('efectivo'), 'otros valores');
   igual([c({}), c(null), c(undefined), c({ referencia: 'Transferencia' }), c({ referencia: 'Efectivo' })], ['efectivo', 'efectivo', 'efectivo', 'bancos', 'efectivo'], 'sin campo y referencia de CxC');
 });
@@ -150,7 +151,7 @@ caso('Forma de pago en la captura: Gastos (alta, edición, Vista para captura) y
   afirmar(pagos.includes('id="pg-forma-pago"'), 'selector del pago manual');
   afirmar(/COLUMNAS_CAPTURA_GASTOS = \[[\s\S]*?clave: 'formaPago', etiqueta: 'Forma de pago'[\s\S]*?\];/.test(gastos), 'columna en la Vista para captura de Gastos');
   afirmar(/COLUMNAS_CAPTURA_PAGOS = \[[\s\S]*?clave: 'formaPago', etiqueta: 'Forma de pago'[\s\S]*?\];/.test(pagos), 'columna en la Vista para captura de Pagos');
-  igual(motor().EVE_ANTICIPOS.FORMAS_PAGO, ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro'], 'opciones');
+  igual(motor().EVE_ANTICIPOS.FORMAS_PAGO, ['Efectivo', 'Transferencia empresa', 'Transferencia terceros', 'Cheque', 'Depósito', 'Otro'], 'opciones');
   const page = await browser.newPage();
   await page.setContent('<div id="toast-container"></div><div id="main-content"></div>');
   await page.evaluate(() => {
@@ -285,28 +286,28 @@ caso('Flujo: selector Forma de pago en alta y edición (Efectivo por defecto), h
     const porDefecto = document.getElementById('fl-forma-pago').value;
     document.getElementById('fl-tipo').value = 'Aportación o préstamo';
     document.getElementById('fl-importe').value = '607691';
-    document.getElementById('fl-forma-pago').value = 'Transferencia';
+    document.getElementById('fl-forma-pago').value = 'Transferencia empresa';
     document.getElementById('flujo-form').dispatchEvent(new Event('submit', { cancelable: true }));
     await new Promise((res) => setTimeout(res, 50));
     const boton = Array.from(document.querySelectorAll('#flujo-tabla button')).find((b) => b.textContent === 'Editar');
     return { opciones, porDefecto, guardado: window.__guardados[0] && window.__guardados[0].formaPago, hayEditar: !!boton, error: window.__error || '' };
   });
   igual(r.error || '', '', 'sin errores al guardar');
-  igual(r.opciones, ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro'], 'mismas opciones que Gastos');
-  igual([r.porDefecto, r.guardado], ['Efectivo', 'Transferencia'], 'Efectivo por defecto y se guarda la forma elegida');
+  igual(r.opciones, ['Efectivo', 'Transferencia empresa', 'Transferencia terceros', 'Cheque', 'Depósito', 'Otro'], 'mismas opciones que Gastos');
+  igual([r.porDefecto, r.guardado], ['Efectivo', 'Transferencia empresa'], 'Efectivo por defecto y se guarda la forma elegida');
   const edicion = await page.evaluate(async () => {
     const registro = window.EVE.flujoMovimientos.find((m) => m.id === 'v1');
     // Edición de un registro viejo sin el campo: el selector muestra Efectivo; se cambia a Transferencia.
     const btn = Array.from(document.querySelectorAll('#flujo-tabla button')).find((b) => b.textContent === 'Editar');
     if (btn) btn.click();
     const mostrado = document.getElementById('fle-forma-pago') ? document.getElementById('fle-forma-pago').value : null;
-    document.getElementById('fle-forma-pago').value = 'Transferencia';
+    document.getElementById('fle-forma-pago').value = 'Transferencia empresa';
     document.getElementById('flujo-edit-form').dispatchEvent(new Event('submit', { cancelable: true }));
     await new Promise((res) => setTimeout(res, 50));
     const h = window.__historial[0] || {};
     return { mostrado, actualizado: window.__actualizados[0] && window.__actualizados[0].formaPago, antes: h.valorAnterior && h.valorAnterior.formaPago, despues: h.valorNuevo && h.valorNuevo.formaPago, registro: !!registro };
   });
-  igual([edicion.mostrado, edicion.actualizado, edicion.antes, edicion.despues], ['Efectivo', 'Transferencia', '', 'Transferencia'], 'edición: selector, guardado e historial');
+  igual([edicion.mostrado, edicion.actualizado, edicion.antes, edicion.despues], ['Efectivo', 'Transferencia empresa', '', 'Transferencia empresa'], 'edición: selector, guardado e historial');
   igual(errores, [], 'errores de JS');
   await page.close();
 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eve-control-v3-r276';
+const CACHE_NAME = 'eve-control-v3-r277';
 
 const APP_SHELL = [
   './',
