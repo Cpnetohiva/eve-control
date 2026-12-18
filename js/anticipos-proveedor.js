@@ -715,12 +715,19 @@ function clasificarCaja(registro) {
 }
 
 // datos: {
-//   movimientosFlujo: salida de EVE_FLUJO.construirMovimientosFlujo (la misma fuente del Flujo: cobros sin IVA agrupados por claveCobro,
-//     pagos de tickets sin IVA y anticipos de proveedor, gastos sin IVA y movimientos manuales; ya sin revertidos y con formaPago);
+//   movimientosFlujo: salida de EVE_FLUJO.construirMovimientosFlujo (la misma fuente del Flujo: cobros sin IVA, pagos de tickets sin IVA y
+//     anticipos de proveedor, gastos sin IVA y movimientos manuales; ya sin revertidos y con formaPago). Si llegan líneas agrupadas del
+//     Flujo («Cobro - CLIENTE» cobro_agrupado o «Pago a proveedor (Recibo)»), se usan sus movimientos de `detalle`: cada cobro o pago
+//     conserva su propia forma de pago, así que un grupo con formas distintas se reparte entre efectivo y bancos.
 //   recibos, pagos, proveedores (opcionales): para el Uso de anticipo (sin dinero nuevo) por proveedor, del motor de anticipos.
 // }
-// Devuelve { desde, hasta, cobrado, material, gastos, otros, disponible, netoMovimientos }, cada bloque con { total, efectivo, bancos, detalle }.
-// disponible = cobrado − material − gastos + otros, por separado en efectivo y en bancos. El saldo inicial del Flujo no entra.
+// Devuelve { desde, hasta, fechaInicio, inicio, cobrado, material, gastos, otros, resultadoPeriodo, disponible }; cada bloque con
+// { total, efectivo, bancos } (y detalle donde aplica).
+//   inicio = acumulado del Flujo desde FLUJO_FECHA_INICIO hasta el día anterior a `desde` (saldo inicial manual y todos los movimientos),
+//     por caja con clasificarCaja. Un «Saldo inicial» capturado dentro del periodo también va aquí (es dinero de arranque, no del periodo).
+//     Sin `desde`, o con `desde` en o antes del arranque del Flujo, solo lleva ese saldo inicial (sin él, 0).
+//   resultadoPeriodo = cobrado − material − gastos + otros.
+//   disponible = inicio + resultadoPeriodo, por separado en efectivo y en bancos. Es el acumulado del Flujo al cierre de `hasta`.
 function calcularDondeEstaElDinero(desde, hasta, datos) {
   const d = datos || {};
   const ini = normalizarFecha(desde);
@@ -728,6 +735,7 @@ function calcularDondeEstaElDinero(desde, hasta, datos) {
   const enRango = (f) => { const x = normalizarFecha(f); return !!x && (!ini || x >= ini) && (!fin || x <= fin); };
   const bloque = () => ({ efectivoC: 0, bancosC: 0, detalle: [] });
   const sumar = (b, m, c) => { if (clasificarCaja(m) === 'bancos') b.bancosC += c; else b.efectivoC += c; };
+  const inicio = bloque();
   const cobrado = bloque();
   const material = bloque();
   const gastos = bloque();
@@ -735,15 +743,24 @@ function calcularDondeEstaElDinero(desde, hasta, datos) {
   const cobros = new Map();
   const proveedores = new Map();
   const etiquetaForma = (m) => (clasificarCaja(m) === 'bancos' ? 'Transferencia' : (String(m.formaPago || m.referencia || '').trim() || 'Efectivo'));
+  const esAgrupada = (m) => !!m && (m.origen === 'cobro_agrupado' || m.origen === 'recibo') && Array.isArray(m.detalle);
+  const movimientos = [];
+  (d.movimientosFlujo || []).forEach((m) => { if (esAgrupada(m)) movimientos.push(...m.detalle); else movimientos.push(m); });
 
-  (d.movimientosFlujo || []).forEach((m, i) => {
-    if (!m || !enRango(m.fecha) || m.rubro === 'saldo_inicial') return;
+  movimientos.forEach((m, i) => {
+    if (!m) return;
+    const f = normalizarFecha(m.fecha);
     const entradaC = centavos(m.entrada);
     const salidaC = centavos(m.salida);
-    if (m.origen === 'cobro') {
+    // Antes del periodo: todo suma al dinero de arranque (es el acumulado del Flujo al día anterior). Después de `hasta`: no cuenta.
+    if (f && ini && f < ini) { sumar(inicio, m, entradaC - salidaC); return; }
+    if (!enRango(m.fecha)) return;
+    if (m.rubro === 'saldo_inicial') {
+      sumar(inicio, m, entradaC - salidaC);
+    } else if (m.origen === 'cobro') {
       sumar(cobrado, m, entradaC);
       const clave = `${m.fecha}|${m.claveCobro || m.grupoPagoId || `suelto_${i}`}`;
-      const g = cobros.get(clave) || { fecha: normalizarFecha(m.fecha), cliente: m.contraparte || '', importeC: 0, formas: new Set() };
+      const g = cobros.get(clave) || { fecha: f, cliente: m.contraparte || '', importeC: 0, formas: new Set() };
       g.importeC += entradaC;
       g.formas.add(etiquetaForma(m));
       cobros.set(clave, g);
@@ -756,10 +773,10 @@ function calcularDondeEstaElDinero(desde, hasta, datos) {
       proveedores.set(n, p);
     } else if (m.origen === 'gasto') {
       sumar(gastos, m, salidaC);
-      gastos.detalle.push({ fecha: normalizarFecha(m.fecha), concepto: m.concepto || '', beneficiario: m.contraparte || '', importe: pesos(salidaC), caja: clasificarCaja(m), formaPago: etiquetaForma(m) });
+      gastos.detalle.push({ fecha: f, concepto: m.concepto || '', beneficiario: m.contraparte || '', importe: pesos(salidaC), caja: clasificarCaja(m), formaPago: etiquetaForma(m) });
     } else if (m.origen === 'manual') {
       sumar(otros, m, entradaC - salidaC);
-      otros.detalle.push({ fecha: normalizarFecha(m.fecha), tipo: m.tipoManual || '', concepto: m.concepto || '', contraparte: m.contraparte || '', importe: pesos(entradaC - salidaC), caja: clasificarCaja(m) });
+      otros.detalle.push({ fecha: f, tipo: m.tipoManual || '', concepto: m.concepto || '', contraparte: m.contraparte || '', importe: pesos(entradaC - salidaC), caja: clasificarCaja(m), formaPago: etiquetaForma(m) });
     }
   });
 
@@ -785,25 +802,31 @@ function calcularDondeEstaElDinero(desde, hasta, datos) {
   otros.detalle.sort(ordenFecha);
 
   const cerrar = (b) => ({ total: pesos(b.efectivoC + b.bancosC), efectivo: pesos(b.efectivoC), bancos: pesos(b.bancosC), detalle: b.detalle });
-  const dispEfC = cobrado.efectivoC - material.efectivoC - gastos.efectivoC + otros.efectivoC;
-  const dispBaC = cobrado.bancosC - material.bancosC - gastos.bancosC + otros.bancosC;
+  const resEfC = cobrado.efectivoC - material.efectivoC - gastos.efectivoC + otros.efectivoC;
+  const resBaC = cobrado.bancosC - material.bancosC - gastos.bancosC + otros.bancosC;
+  const dispEfC = inicio.efectivoC + resEfC;
+  const dispBaC = inicio.bancosC + resBaC;
   const usoTotalC = Array.from(usoPorProveedor.values()).reduce((s, c) => s + c, 0);
   return {
     desde: ini,
     hasta: fin,
+    // Día al que corresponde el dinero de arranque (el anterior a `desde`); '' si el periodo no tiene inicio.
+    fechaInicio: ini ? sumarDias(ini, -1) : '',
+    inicio: { total: pesos(inicio.efectivoC + inicio.bancosC), efectivo: pesos(inicio.efectivoC), bancos: pesos(inicio.bancosC) },
     cobrado: cerrar(cobrado),
     material: { ...cerrar(material), usoAnticipo: pesos(usoTotalC) },
     gastos: cerrar(gastos),
     otros: cerrar(otros),
+    resultadoPeriodo: { total: pesos(resEfC + resBaC), efectivo: pesos(resEfC), bancos: pesos(resBaC) },
     disponible: { total: pesos(dispEfC + dispBaC), efectivo: pesos(dispEfC), bancos: pesos(dispBaC), hayNegativo: dispEfC < 0 || dispBaC < 0 }
   };
 }
 
-// Disponible del reporte contra el neto del Flujo (EVE_FLUJO.calcularTotalesFlujo de los mismos movimientos y fechas). Cualquier centavo
-// de diferencia se muestra.
-function compararDisponibleConFlujo(disponibleTotal, netoFlujo) {
-  const diferenciaC = centavos(disponibleTotal) - centavos(netoFlujo);
-  return { disponible: pesos(centavos(disponibleTotal)), netoFlujo: pesos(centavos(netoFlujo)), diferencia: pesos(diferenciaC), cuadra: diferenciaC === 0 };
+// Disponible del reporte contra el ACUMULADO del Flujo al cierre del periodo (EVE_FLUJO.calcularAcumuladoAlCierre de la lista completa de
+// movimientos, con fechaFinal = hasta). fechaCierre: AAAA-MM-DD del cierre (para el texto). Cualquier centavo de diferencia se muestra.
+function compararDisponibleConFlujo(disponibleTotal, acumuladoFlujo, fechaCierre) {
+  const diferenciaC = centavos(disponibleTotal) - centavos(acumuladoFlujo);
+  return { disponible: pesos(centavos(disponibleTotal)), acumuladoFlujo: pesos(centavos(acumuladoFlujo)), fechaCierre: normalizarFecha(fechaCierre) || '', diferencia: pesos(diferenciaC), cuadra: diferenciaC === 0 };
 }
 
 window.EVE_ANTICIPOS = {

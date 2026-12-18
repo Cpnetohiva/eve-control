@@ -152,7 +152,7 @@ function datosV2() {
   e.recibos.forEach((r, i) => { if (i % 2) r.formaPago = 'transferencia'; });
   return e;
 }
-const resumenV2 = (v) => ({ cobrado: v.cobrado, material: v.material, gastos: v.gastos, otros: v.otros, disponible: v.disponible, flujo: v.flujo });
+const resumenV2 = (v) => ({ fechaInicio: v.fechaInicio, inicio: v.inicio, cobrado: v.cobrado, material: v.material, gastos: v.gastos, otros: v.otros, resultadoPeriodo: v.resultadoPeriodo, disponible: v.disponible, flujo: v.flujo });
 
 caso('v2: cobrado, material, gastos, otros y disponible (efectivo / bancos) idénticos a EVE Control en todos los periodos', async (browser) => {
   const eve = await paginaEVE(browser, datosV2());
@@ -161,12 +161,13 @@ caso('v2: cobrado, material, gastos, otros y disponible (efectivo / bancos) idé
     const a = await eve.evaluate((filtros) => window.EVE_DONDE_DINERO.calcularReporte(window.__recibos, filtros).v2, f);
     const b = await dash.evaluate((filtros) => { const r = window.__dash.dedCalcular(DB, filtros, HOY); return window.__dash.dedV2(DB, { desde: r.desde, hasta: r.hasta }); }, f);
     igual(resumenV2(b), resumenV2(a), `periodo ${f.periodo} ${f.desde}`);
-    afirmar(a.flujo.cuadra, `disponible = neto del Flujo (${f.periodo} ${f.desde})`);
+    afirmar(a.flujo.cuadra, `disponible = acumulado del Flujo al cierre (${f.periodo} ${f.desde})`);
   }
   const dic = await dash.evaluate(() => { window.__dash.filtros({ periodo: 'personalizado', desde: '2026-12-01', hasta: '2026-12-13' }); window.__dash.rDondeDinero();
-    return { cajas: document.getElementById('ded2Cajas').textContent, neto: document.getElementById('ded2Neto').textContent, renglones: Array.from(document.querySelectorAll('#ded2 summary b')).map((b) => b.textContent) }; });
-  igual(dic.renglones, ['Se cobró', 'Se pagó material', 'Se pagaron gastos', 'Otros movimientos', 'Dinero disponible'], 'renglones en el dashboard');
-  afirmar(dic.neto.includes('coincide con el neto del Flujo'), `comprobación: ${dic.neto}`);
+    return { cajas: document.getElementById('ded2Cajas').textContent, neto: document.getElementById('ded2Neto').textContent, resultado: document.getElementById('ded2Resultado').textContent, renglones: Array.from(document.querySelectorAll('#ded2 summary b')).map((b) => b.textContent) }; });
+  igual(dic.renglones, ['Dinero al inicio del periodo', 'Se cobró', 'Se pagó material', 'Se pagaron gastos', 'Otros movimientos', 'Dinero disponible al 13/12/2026'], 'renglones en el dashboard (mismo orden que EVE Control)');
+  afirmar(dic.neto.includes('coincide con el acumulado del Flujo de efectivo al 13/12/2026'), `comprobación: ${dic.neto}`);
+  afirmar(dic.resultado.startsWith('Resultado del periodo: '), `resultado del periodo: ${dic.resultado}`);
   igual(dash.errores, [], 'errores en el dashboard');
 });
 

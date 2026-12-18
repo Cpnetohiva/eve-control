@@ -166,7 +166,7 @@ caso('anticipos vivos de mayor a menor con fecha del más antiguo sin surtir y d
   igual(pdf.guardado, 'Donde_esta_el_dinero_2026-12-01_2026-12-13.pdf', 'archivo');
   // v2: primero los renglones (efectivo / bancos / total) y sus detalles; la tabla de anticipos vivos va al final, con su encabezado.
   igual(pdf.tablas[0].head, [['', 'Efectivo', 'Bancos', 'Total']], 'tabla principal v2');
-  igual(pdf.tablas[0].body.map((f) => f[0]), ['+ Se cobró', '− Se pagó material', '− Se pagaron gastos', '= Dinero disponible'], 'renglones v2 en PDF');
+  igual(pdf.tablas[0].body.map((f) => f[0]), ['Dinero al inicio del periodo (al 30/11/2026)', '+ Se cobró', '− Se pagó material', '− Se pagaron gastos', '= Dinero disponible al 13/12/2026'], 'renglones v2 en PDF');
   const vivos = pdf.tablas.find((x) => x.head && x.head[0][0] === 'Proveedor' && x.head[0][1] === 'Anticipo pendiente');
   igual(vivos && vivos.body, [['ANA', '$3,500.00', '10/11/2026', '33'], ['PEDRO', '$3,000.00', '15/11/2026', '28']], 'tabla en PDF');
   afirmar(pdf.textos.some((t) => t.includes('Cuadra.')), 'comprobación en el PDF');

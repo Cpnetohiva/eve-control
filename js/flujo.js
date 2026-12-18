@@ -244,6 +244,9 @@ function agruparMovimientosFlujoPorRecibo(movimientos) {
     }
     if (detalle[detalle.length - 1] !== m) return;
     const contraparte = detalle[0].contraparte;
+    // La línea agrupada hereda la forma de pago de sus movimientos (una sola si todos coinciden; si no, «Efectivo + Transferencia»).
+    // Cada movimiento de `detalle` conserva la suya: ¿Dónde está el dinero? reparte el importe por caja según cada cobro o pago.
+    const formaPago = Array.from(new Set(detalle.map((d) => d.formaPago || 'Efectivo'))).join(' + ');
     if (g.tipo === 'cobro') {
       // Folios distintos: una venta con varios materiales deja varias partidas con el mismo folio.
       const folios = new Set(detalle.filter((d) => !d.esSobrante).map((d) => d.folio)).size;
@@ -253,7 +256,7 @@ function agruparMovimientosFlujoPorRecibo(movimientos) {
         concepto: `Cobro - ${contraparte}`, contraparte,
         folio: `${folios} folio${folios === 1 ? '' : 's'}${conSobrante ? ' + a favor' : ''}`,
         rubro: detalle[0].rubro, entrada: redondear(detalle.reduce((suma, d) => suma + d.entrada, 0)), salida: 0,
-        saldo: m.saldo, manualId: null, grupoPagoId: g.id, detalle
+        saldo: m.saldo, manualId: null, grupoPagoId: g.id, formaPago, detalle
       });
       return;
     }
@@ -264,7 +267,7 @@ function agruparMovimientosFlujoPorRecibo(movimientos) {
       concepto: `Pago a proveedor - ${contraparte} (Recibo)`, contraparte,
       folio: `${tickets} ticket${tickets === 1 ? '' : 's'}${conAnticipo ? ' + anticipo' : ''}`,
       rubro: 'operacion', entrada: 0, salida: redondear(detalle.reduce((suma, d) => suma + d.salida, 0)),
-      saldo: m.saldo, manualId: null, grupoPagoId: m.grupoPagoId, detalle
+      saldo: m.saldo, manualId: null, grupoPagoId: m.grupoPagoId, formaPago, detalle
     });
   });
   return resultado;
@@ -317,7 +320,8 @@ function filtrarMovimientosFlujo(movimientos, vista, filtros, referencias) {
 }
 
 // Movimiento manual: fecha obligatoria (AAAA-MM-DD, desde FLUJO_FECHA_INICIO: antes no entra al flujo y quedaría invisible)
-// e importe mayor a 0.
+// e importe mayor a 0. formaPago (mismas opciones que Gastos) separa efectivo y bancos en ¿Dónde está el dinero?; sin valor, Efectivo.
+// Los movimientos viejos sin el campo no se migran (cuentan como efectivo).
 function construirMovimientoManualDesdeFormulario(datos) {
   const fecha = texto(datos.fecha);
   if (!fecha) throw new Error('La fecha es obligatoria');
@@ -336,6 +340,7 @@ function construirMovimientoManualDesdeFormulario(datos) {
     contraparte: texto(datos.contraparte),
     folio: texto(datos.folio),
     importe,
+    formaPago: texto(datos.formaPago) || 'Efectivo',
     notas: texto(datos.notas)
   };
 }
@@ -627,6 +632,11 @@ function opcionesTipoManual(direccion) {
   return TIPOS_MANUAL.filter((t) => t.direccion === direccion).map((t) => `<option value="${t.valor}">${t.valor}</option>`).join('');
 }
 
+// Mismas opciones que Gastos (EVE_ANTICIPOS.FORMAS_PAGO); la primera, Efectivo, queda elegida por defecto.
+function formasPago() {
+  return window.EVE_ANTICIPOS ? window.EVE_ANTICIPOS.FORMAS_PAGO : ['Efectivo', 'Transferencia', 'Cheque', 'Depósito', 'Otro'];
+}
+
 function crearCamposMovimiento(prefijo) {
   const contenedor = document.createElement('div');
   contenedor.innerHTML = `
@@ -640,6 +650,7 @@ function crearCamposMovimiento(prefijo) {
     <input type="text" id="${prefijo}-contraparte" placeholder="Cliente / Proveedor (opcional)">
     <input type="text" id="${prefijo}-folio" placeholder="Folio (opcional)">
     <input type="number" id="${prefijo}-importe" placeholder="Importe" step="0.01" required>
+    <select id="${prefijo}-forma-pago" title="Forma de pago" required>${formasPago().map((f) => `<option value="${f}">${f}</option>`).join('')}</select>
     <input type="text" id="${prefijo}-notas" placeholder="Notas (opcional)">
   `;
   return contenedor;
@@ -649,7 +660,7 @@ function leerCamposMovimiento(prefijo) {
   const valor = (campo) => document.getElementById(`${prefijo}-${campo}`).value;
   return {
     fecha: valor('fecha'), tipo: valor('tipo'), concepto: valor('concepto'), contraparte: valor('contraparte'),
-    folio: valor('folio'), importe: valor('importe'), notas: valor('notas')
+    folio: valor('folio'), importe: valor('importe'), formaPago: valor('forma-pago'), notas: valor('notas')
   };
 }
 
@@ -723,7 +734,7 @@ async function manejarEnvioEdicion(evento) {
       registroId: editandoId,
       accion: 'edicion',
       valorAnterior: anterior
-        ? { fecha: anterior.fecha, tipo: anterior.tipo, concepto: anterior.concepto, contraparte: anterior.contraparte, folio: anterior.folio, importe: anterior.importe, notas: anterior.notas }
+        ? { fecha: anterior.fecha, tipo: anterior.tipo, concepto: anterior.concepto, contraparte: anterior.contraparte, folio: anterior.folio, importe: anterior.importe, formaPago: anterior.formaPago || '', notas: anterior.notas }
         : null,
       valorNuevo: movimientoManual,
       motivo
@@ -783,6 +794,7 @@ function abrirModalEdicion(registro) {
   poner('contraparte', registro.contraparte);
   poner('folio', registro.folio);
   poner('importe', registro.importe);
+  poner('forma-pago', registro.formaPago || 'Efectivo');
   poner('notas', registro.notas);
   document.getElementById('flujo-modal-overlay').classList.add('open');
 }
@@ -807,7 +819,7 @@ async function confirmarEliminar(id) {
       registroId: id,
       accion: 'eliminacion',
       valorAnterior: registro
-        ? { fecha: registro.fecha, tipo: registro.tipo, concepto: registro.concepto, contraparte: registro.contraparte, folio: registro.folio, importe: registro.importe, notas: registro.notas }
+        ? { fecha: registro.fecha, tipo: registro.tipo, concepto: registro.concepto, contraparte: registro.contraparte, folio: registro.folio, importe: registro.importe, formaPago: registro.formaPago || '', notas: registro.notas }
         : null,
       valorNuevo: null,
       motivo
@@ -824,12 +836,13 @@ async function confirmarEliminar(id) {
 // ── Vista para captura ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 const COLUMNAS_CAPTURA_FLUJO = [
-  { clave: 'fecha', etiqueta: 'Fecha', ancho: '14%', truncar: true, formato: (valor) => window.formatearFecha(valor) },
-  { clave: 'concepto', etiqueta: 'Concepto', ancho: '24%', truncar: false },
-  { clave: 'contraparte', etiqueta: 'Cliente / Proveedor', ancho: '22%', truncar: false },
-  { clave: 'entrada', etiqueta: 'Entrada', ancho: '13%', alineacion: 'right', truncar: true, formato: (valor) => formatearMonto(valor) },
-  { clave: 'salida', etiqueta: 'Salida', ancho: '13%', alineacion: 'right', truncar: true, formato: (valor) => formatearMonto(valor) },
-  { clave: 'saldo', etiqueta: 'Saldo', ancho: '14%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) }
+  { clave: 'fecha', etiqueta: 'Fecha', ancho: '12%', truncar: true, formato: (valor) => window.formatearFecha(valor) },
+  { clave: 'concepto', etiqueta: 'Concepto', ancho: '21%', truncar: false },
+  { clave: 'contraparte', etiqueta: 'Cliente / Proveedor', ancho: '19%', truncar: false },
+  { clave: 'formaPago', etiqueta: 'Forma de pago', ancho: '12%', truncar: false, formato: (valor) => valor || '' },
+  { clave: 'entrada', etiqueta: 'Entrada', ancho: '12%', alineacion: 'right', truncar: true, formato: (valor) => formatearMonto(valor) },
+  { clave: 'salida', etiqueta: 'Salida', ancho: '12%', alineacion: 'right', truncar: true, formato: (valor) => formatearMonto(valor) },
+  { clave: 'saldo', etiqueta: 'Saldo', ancho: '12%', alineacion: 'right', truncar: true, formato: (valor) => window.formatearMoneda(valor) }
 ];
 
 function construirEtiquetaPeriodoCapturaFlujo() {
