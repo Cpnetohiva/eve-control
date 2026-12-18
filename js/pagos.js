@@ -141,6 +141,9 @@ function construirRegistroDesdeFormulario(datos) {
   if (!Number.isFinite(precioPorKg) || precioPorKg <= 0) {
     throw new Error('Precio/Kg debe ser un número mayor a 0');
   }
+  if (window.precioExcedeDecimales(precioPorKg)) {
+    throw new Error(`${window.MENSAJE_PRECIO_DECIMALES} (Precio/Kg: ${datos.precioPorKg})`);
+  }
   const pagado = Number(datos.pagado);
   if (!Number.isFinite(pagado) || pagado < 0) {
     throw new Error('Pagado debe ser un número mayor o igual a 0');
@@ -150,8 +153,8 @@ function construirRegistroDesdeFormulario(datos) {
     proveedor: window.normalizarProveedor(datos.proveedor),
     material: window.normalizarMaterial(datos.material),
     kg,
-    precioPorKg,
-    total: window.redondearCentavos(kg * precioPorKg),
+    precioPorKg: window.redondearPrecio(precioPorKg),
+    total: window.calcularImporte(kg, precioPorKg),
     pagado,
     fecha: datos.fecha
   };
@@ -772,7 +775,7 @@ function eliminarRegistroEnMemoria(id) {
 function actualizarTotalFormulario() {
   const kg = Number(document.getElementById('pg-kg').value) || 0;
   const precio = Number(document.getElementById('pg-precio').value) || 0;
-  document.getElementById('pg-total').value = window.formatearMoneda(kg * precio);
+  document.getElementById('pg-total').value = window.formatearMoneda(window.calcularImporte(kg, precio));
 }
 
 async function manejarEnvioFormulario(evento) {
@@ -891,7 +894,7 @@ function crearFormulario() {
       <input type="text" id="pg-proveedor" placeholder="Proveedor" list="dl-pagos-proveedores" required>
       <input type="text" id="pg-material" placeholder="Material" list="dl-pagos-materiales" required>
       <input type="number" id="pg-kg" placeholder="Kg" step="0.01" required>
-      <input type="number" id="pg-precio" placeholder="Precio/Kg" step="0.01" required>
+      <input type="number" id="pg-precio" placeholder="Precio/Kg" step="0.0001" min="0" required>
       <input type="number" id="pg-pagado" placeholder="Pagado" step="0.01" required>
       <input type="date" id="pg-fecha" required>
       <select id="pg-forma-pago" title="Forma de pago" required>${window.EVE_FORMAS_PAGO.opcionesFormaPagoHTML()}</select>
@@ -920,7 +923,7 @@ function crearFormulario() {
 function actualizarTotalEdicion() {
   const kg = Number(document.getElementById('pge-kg').value) || 0;
   const precio = Number(document.getElementById('pge-precio').value) || 0;
-  document.getElementById('pge-total').value = window.formatearMoneda(kg * precio);
+  document.getElementById('pge-total').value = window.formatearMoneda(window.calcularImporte(kg, precio));
 }
 
 // El pago que se edita conserva su tipo: un abono a saldo inicial sigue siéndolo (sin ticket, material, kg ni precio).
@@ -1016,7 +1019,7 @@ function crearModalEdicion() {
         <input type="text" id="pge-proveedor" placeholder="Proveedor" list="dl-pagos-proveedores" required>
         <input type="text" id="pge-material" placeholder="Material" list="dl-pagos-materiales" required>
         <input type="number" id="pge-kg" placeholder="Kg" step="0.01" required>
-        <input type="number" id="pge-precio" placeholder="Precio/Kg" step="0.01" required>
+        <input type="number" id="pge-precio" placeholder="Precio/Kg" step="0.0001" min="0" required>
         <input type="number" id="pge-pagado" placeholder="Pagado" step="0.01" required>
         <input type="date" id="pge-fecha" required>
         <input type="text" id="pge-total" placeholder="Total" disabled>
@@ -1221,7 +1224,7 @@ function construirFilaTabla(registro) {
   const valores = [
     registro.ticket, registro.proveedor, registro.material,
     window.formatearKg(registro.kg, registro.material),
-    window.formatearMoneda(registro.precioPorKg),
+    window.formatearMonedaPrecio(registro.precioPorKg),
     window.formatearMoneda(registro.total),
     window.formatearMoneda(registro.pagado),
     registro.fecha

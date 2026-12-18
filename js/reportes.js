@@ -1159,7 +1159,7 @@ function generarTXTEstadoCuenta(proveedor, cuentas, periodo) {
   lineas.push('  TICKET  MATERIAL  KG  PRECIO EFECTIVO  TOTAL  PAGADO  SALDO  ESTADO  FECHA');
   ordenarPorFechaYClave(cuentas, 'fechaTicket', 'ticket').forEach((c) => {
     const esNegociado = c.precioNegociado !== null && c.precioNegociado !== undefined;
-    let linea = `  ${c.ticket}  ${c.material}  ${formatearNumeroReporte(c.kg)}  ${window.formatearMoneda(c.precioEfectivo)}`;
+    let linea = `  ${c.ticket}  ${c.material}  ${formatearNumeroReporte(c.kg)}  ${window.formatearMonedaPrecio(c.precioEfectivo)}`;
     if (esNegociado) linea += ' (negociado)';
     linea += `  ${window.formatearMoneda(c.total)}  ${window.formatearMoneda(c.pagado)}  ${window.formatearMoneda(c.saldo)}  ${c.estado}  ${c.fechaTicket}`;
     lineas.push(linea);
@@ -1240,7 +1240,7 @@ function generarPDFEstadoCuenta(proveedor, cuentas, periodo) {
       c.ticket,
       c.material + (c.materialAnterior ? ' *' : ''),
       formatearNumeroReporte(c.kg),
-      window.formatearMoneda(c.precioEfectivo) + (c.precioNegociado !== null && c.precioNegociado !== undefined ? ' (negociado)' : ''),
+      window.formatearMonedaPrecio(c.precioEfectivo) + (c.precioNegociado !== null && c.precioNegociado !== undefined ? ' (negociado)' : ''),
       window.formatearMoneda(c.total), window.formatearMoneda(c.pagado), window.formatearMoneda(c.saldo),
       c.estado, c.fechaTicket
     ]),
@@ -1605,7 +1605,7 @@ function generarTXTEstadoCuentaCxC(cliente, cuentas, periodo) {
   lineas.push('DETALLE DE VENTAS:');
   lineas.push('  FOLIO  FECHA  MATERIAL  CANTIDAD  PRECIO  TOTAL  COBRADO  SALDO  ESTADO');
   lineasEstadoCuentaCxC(cuentas).forEach((c) => {
-    lineas.push(`  ${c.folio}  ${window.formatearFecha(c.fechaVenta)}  ${c.material}  ${window.formatearKg(c.cantidad, c.material)}  ${window.formatearMoneda(c.precioUnitario)}  ${window.formatearMoneda(c.total)}  ${window.formatearMoneda(c.pagado)}  ${window.formatearMoneda(c.saldo)}  ${c.estado}`);
+    lineas.push(`  ${c.folio}  ${window.formatearFecha(c.fechaVenta)}  ${c.material}  ${window.formatearKg(c.cantidad, c.material)}  ${window.formatearMonedaPrecio(c.precioUnitario)}  ${window.formatearMoneda(c.total)}  ${window.formatearMoneda(c.pagado)}  ${window.formatearMoneda(c.saldo)}  ${c.estado}`);
   });
 
   const cobros = aplanarCobrosCxC(cuentas);
@@ -1691,7 +1691,7 @@ function generarPDFEstadoCuentaCxC(cliente, cuentas, periodo) {
     head: [['FOLIO', 'FECHA', 'MATERIAL', 'CANTIDAD', 'PRECIO', 'TOTAL', 'COBRADO', 'SALDO', 'ESTADO']],
     body: lineasEstadoCuentaCxC(cuentas).map((c) => [
       c.folio, window.formatearFecha(c.fechaVenta), c.material, window.formatearKg(c.cantidad, c.material),
-      window.formatearMoneda(c.precioUnitario), window.formatearMoneda(c.total), window.formatearMoneda(c.pagado),
+      window.formatearMonedaPrecio(c.precioUnitario), window.formatearMoneda(c.total), window.formatearMoneda(c.pagado),
       window.formatearMoneda(c.saldo), c.estado
     ]),
     headStyles: { fillColor: [0, 29, 61] }
@@ -3034,7 +3034,7 @@ function generarTXTVentas(ventas, periodo) {
   r.grupos.forEach((g) => {
     g.lineas.forEach((l, i) => {
       const inicio = i === 0 ? `${g.folio}  ${g.cliente}  ${window.formatearFecha(g.fecha)}` : '';
-      lineas.push(`  ${inicio}  ${l.material}  ${window.formatearKg(l.cantidad, l.material)}  ${window.formatearMoneda(l.precioUnitario)}  ${window.formatearMoneda(l.total)}`);
+      lineas.push(`  ${inicio}  ${l.material}  ${window.formatearKg(l.cantidad, l.material)}  ${window.formatearMonedaPrecio(l.precioUnitario)}  ${window.formatearMoneda(l.total)}`);
     });
     if (folioMuestraSubtotal(g)) lineas.push(`  SUBTOTAL ${g.folio}: ${window.formatearMoneda(g.subtotal)}`);
   });
@@ -3086,7 +3086,7 @@ function generarPDFVentas(ventas, periodo) {
   r.grupos.forEach((g) => {
     g.lineas.forEach((l, i) => cuerpo.push([
       i === 0 ? g.folio : '', i === 0 ? g.cliente : '', i === 0 ? window.formatearFecha(g.fecha) : '',
-      l.material, window.formatearKg(l.cantidad, l.material), window.formatearMoneda(l.precioUnitario), window.formatearMoneda(l.total)
+      l.material, window.formatearKg(l.cantidad, l.material), window.formatearMonedaPrecio(l.precioUnitario), window.formatearMoneda(l.total)
     ]));
     if (folioMuestraSubtotal(g)) {
       cuerpo.push([

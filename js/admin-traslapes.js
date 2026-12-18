@@ -12,7 +12,7 @@ function usuarioActual() {
 }
 
 function descripcionRegistro(p) {
-  return `${p.material} ${window.formatearMoneda(p.precio)} desde ${window.formatearFecha(p.fechaInicio)} hasta ${p.fechaFin ? window.formatearFecha(p.fechaFin) : 'abierto'}`;
+  return `${p.material} ${window.formatearMonedaPrecio(p.precio)} desde ${window.formatearFecha(p.fechaInicio)} hasta ${p.fechaFin ? window.formatearFecha(p.fechaFin) : 'abierto'}`;
 }
 
 // Cierra un precio en `fechaFin`. Revalida contra la memoria (que la pantalla acaba de releer del servidor).
@@ -70,7 +70,7 @@ function pintar(contenedor) {
         a.puedeEliminar ? `<button type="button" class="btn-secondary" data-accion="eliminar" data-id="${esc(p.id)}">Eliminar duplicado</button>` : ''
       ].join(' ');
       return `<tr><td>${esc(window.formatearFecha(p.fechaInicio))}</td><td>${p.fechaFin ? esc(window.formatearFecha(p.fechaFin)) : 'abierto'}</td>
-        <td class="num">${esc(window.formatearMoneda(p.precio))}</td><td>${esc(p.creadoPor || '')}</td><td>${esc(String(p.fechaRegistro || '').slice(0, 10))}</td><td>${botones}</td></tr>`;
+        <td class="num">${esc(window.formatearMonedaPrecio(p.precio))}</td><td>${esc(p.creadoPor || '')}</td><td>${esc(String(p.fechaRegistro || '').slice(0, 10))}</td><td>${botones}</td></tr>`;
     }).join('');
     bloque.innerHTML = `<h4>${esc(grupo.material)}${grupo.duplicadoExacto ? ' · duplicado exacto' : ''}</h4>
       <div class="tabla-scroll"><table class="tabla"><thead><tr><th>Inicio</th><th>Fin</th><th>Precio</th><th>Creado por</th><th>Capturado</th><th>Acción</th></tr></thead><tbody>${filas}</tbody></table></div>`;

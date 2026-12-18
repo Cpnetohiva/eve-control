@@ -52,6 +52,9 @@ function construirNuevoPrecio(datos, precios) {
   if (!Number.isFinite(precio) || precio <= 0) {
     throw new Error('El precio debe ser un número mayor a 0');
   }
+  if (window.precioExcedeDecimales(precio)) {
+    throw new Error(`${window.MENSAJE_PRECIO_DECIMALES} (${datos.precio})`);
+  }
   const fechaInicio = datos.fechaInicio;
   if (!fechaInicio) {
     throw new Error('La fecha de vigencia es obligatoria');
@@ -337,7 +340,7 @@ function mostrarAvisoPrecioAnterior() {
   if (contenedor) {
     aviso.style.display = '';
     const etiqueta = contenedor.fechaFin === null ? 'vigente' : 'histórico';
-    aviso.textContent = `El precio ${etiqueta} de ${material} (${window.formatearMoneda(contenedor.precio)}, desde ${window.formatearFecha(contenedor.fechaInicio)}) quedará cerrado al ${window.formatearFecha(window.restarUnDia(fecha))}.`;
+    aviso.textContent = `El precio ${etiqueta} de ${material} (${window.formatearMonedaPrecio(contenedor.precio)}, desde ${window.formatearFecha(contenedor.fechaInicio)}) quedará cerrado al ${window.formatearFecha(window.restarUnDia(fecha))}.`;
     return;
   }
   aviso.style.display = 'none';
@@ -385,7 +388,7 @@ function crearModalPrecio() {
       <h3>Nuevo / Actualizar Precio</h3>
       <form id="precios-form">
         <select id="pr-material" required>${opcionesMaterialesHtml()}</select>
-        <input type="number" id="pr-precio" placeholder="Precio por Kg" step="0.01" required>
+        <input type="number" id="pr-precio" placeholder="Precio por Kg" step="0.0001" min="0" required>
         <input type="date" id="pr-fecha" required>
         <textarea id="pr-notas" placeholder="Notas (opcional)" rows="2" style="width:100%;padding:0.5rem;border:1px solid #ccc;border-radius:6px;font-family:inherit;font-size:0.9rem;resize:vertical"></textarea>
         <div id="pr-aviso" class="chip chip-warn" style="display:none;margin:0.5rem 0"></div>
@@ -435,7 +438,7 @@ function abrirVistaImpresionPrecios() {
     return entradas.map((p, idx) => `
       <tr class="${idx === 0 ? 'grupo-inicio' : ''}">
         <td>${idx === 0 ? escaparHtml(material) : ''}</td>
-        <td>${escaparHtml(window.formatearMoneda(p.precio))}</td>
+        <td>${escaparHtml(window.formatearMonedaPrecio(p.precio))}</td>
         <td>${escaparHtml(window.formatearFecha(p.fechaInicio))}</td>
         <td>${p.fechaFin ? escaparHtml(window.formatearFecha(p.fechaFin)) : 'Vigente'}</td>
       </tr>
@@ -690,9 +693,9 @@ function llenarVistaVigentes() {
     const fila = document.createElement('tr');
     const valores = [
       p.material,
-      window.formatearMoneda(p.precio),
+      window.formatearMonedaPrecio(p.precio),
       window.formatearMoneda(comisionPorKg),
-      window.formatearMoneda(p.precio + comisionPorKg),
+      window.formatearMonedaPrecio(window.redondearPrecio(p.precio + comisionPorKg)),
       window.formatearFecha(p.fechaInicio),
       p.notas || ''
     ];
@@ -783,7 +786,7 @@ function llenarVistaHistorial() {
   historial.forEach((p) => {
     const fila = document.createElement('tr');
     const valores = [
-      window.formatearMoneda(p.precio),
+      window.formatearMonedaPrecio(p.precio),
       window.formatearFecha(p.fechaInicio),
       p.fechaFin ? window.formatearFecha(p.fechaFin) : 'Vigente',
       String(p.duracionDias),
@@ -987,7 +990,7 @@ const COLUMNAS_CAPTURA_AJUSTES_PRECIO = [
     clave: 'precioResultante', etiqueta: 'Precio resultante', ancho: '25%', alineacion: 'right', truncar: true,
     formato: (valor, fila) => {
       const conAjuste = window.obtenerPrecioVigente(fila.material, window.obtenerFechaMexico(), fila.proveedor);
-      return conAjuste ? window.formatearMoneda(conAjuste.precio) : 'N/D';
+      return conAjuste ? window.formatearMonedaPrecio(conAjuste.precio) : 'N/D';
     }
   }
 ];

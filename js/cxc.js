@@ -1228,7 +1228,7 @@ function crearTablaCuentas(cuentas, nombreCliente) {
     const fila = document.createElement('tr');
     const valores = [
       c.folio, ...(conCliente ? [c.cliente] : []), c.material, window.formatearKg(c.cantidad, c.material),
-      window.formatearMoneda(c.precioUnitario), window.formatearMoneda(c.total),
+      window.formatearMonedaPrecio(c.precioUnitario), window.formatearMoneda(c.total),
       window.formatearMoneda(c.pagado), window.formatearMoneda(c.saldo),
       c.estado, window.formatearFecha(c.fechaVenta)
     ];

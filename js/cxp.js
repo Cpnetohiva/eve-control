@@ -3516,7 +3516,7 @@ function crearPagosPorDiaCxP(cuentas, nombreProveedor) {
       // Mismos formatos que la fila del ticket en la tabla de cuentas (formatearKg / formatearMoneda sobre los valores de la cuenta).
       const valores = [
         t.ticket || 'Saldo inicial', t.material || '', window.formatearKg(t.kg, t.material),
-        window.formatearMoneda(t.precioEfectivo), window.formatearMoneda(t.total), window.formatearMoneda(t.monto),
+        window.formatearMonedaPrecio(t.precioEfectivo), window.formatearMoneda(t.total), window.formatearMoneda(t.monto),
         t.saldoAFavor ? 'Uso de anticipo (sin dinero nuevo)' : 'Pago tickets'
       ];
       valores.forEach((valor, indice) => {
@@ -3652,7 +3652,7 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
 
       const valores = [
         c.ticket, c.material, window.formatearKg(c.kg, c.material),
-        window.formatearMoneda(c.precioEfectivo), window.formatearMoneda(c.total),
+        window.formatearMonedaPrecio(c.precioEfectivo), window.formatearMoneda(c.total),
         window.formatearMoneda(Number(c.iva) || 0),
         window.formatearMoneda(c.pagado), window.formatearMoneda(c.saldo),
         c.estado, window.formatearFecha(c.fechaTicket)
@@ -3713,7 +3713,7 @@ function crearTablaCuentas(cuentas, nombreProveedor) {
         } else {
           btnAjuste.addEventListener('click', async () => {
             const precioActual = c.precioNegociado !== null && c.precioNegociado !== undefined ? c.precioNegociado : c.precioAplicado;
-            const entradaPrecio = window.prompt(`Precio negociado por Kg (precio de lista: ${window.formatearMoneda(c.precioAplicado)}):`, String(precioActual));
+            const entradaPrecio = window.prompt(`Precio negociado por Kg (precio de lista: ${window.formatearMonedaPrecio(c.precioAplicado)}):`, String(precioActual));
             if (entradaPrecio === null) return;
             const precioNegociado = Number(entradaPrecio);
             if (!Number.isFinite(precioNegociado) || precioNegociado <= 0) {
@@ -4612,7 +4612,7 @@ function generarPDFRecibo(recibo, final) {
     const montoAsignado = esPendiente ? t.montoAsignado : t.monto;
     const saldoRestante = esPendiente ? Math.max(0, Number(t.saldo || 0) - Number(montoAsignado || 0)) : Number(t.saldo || 0);
     const estadoTicket = saldoRestante <= 0.01 ? 'Liquidado' : 'Abono parcial';
-    return [t.ticket, t.material, t.kg, window.formatearMoneda(t.precio), window.formatearMoneda(montoAsignado), window.formatearMoneda(saldoRestante), estadoTicket];
+    return [t.ticket, t.material, t.kg, window.formatearMonedaPrecio(t.precio), window.formatearMoneda(montoAsignado), window.formatearMoneda(saldoRestante), estadoTicket];
   });
   // Formato nuevo: el monto asignado de cada ticket es el histórico; cada ajuste posterior del grupo es un renglón y la suma = Pago tickets.
   const tablaRecibo = formatoNuevo ? tablaTicketsReciboCxP(recibo) : null;
@@ -4885,7 +4885,7 @@ function generarPDFEstadoCuentaCxP(grupo, info) {
     head: [['Ticket', 'Material', 'Kg', 'Precio Efectivo', 'Total', 'Pagado', 'Saldo', 'Estado', 'Fecha']],
     body: cuentas.map((c) => [
       c.ticket, c.material, window.formatearKg(c.kg, c.material),
-      window.formatearMoneda(c.precioEfectivo), window.formatearMoneda(c.total),
+      window.formatearMonedaPrecio(c.precioEfectivo), window.formatearMoneda(c.total),
       window.formatearMoneda(c.pagado), window.formatearMoneda(c.saldo),
       c.estado, window.formatearFecha(c.fechaTicket)
     ]),
@@ -4916,7 +4916,7 @@ function generarTXTEstadoCuentaCxP(grupo, info) {
   ordenarCuentasParaVistaCxP(grupo.cuentas).forEach((c) => {
     const valores = [
       String(c.ticket), c.material, window.formatearKg(c.kg, c.material),
-      window.formatearMoneda(c.precioEfectivo), window.formatearMoneda(c.total),
+      window.formatearMonedaPrecio(c.precioEfectivo), window.formatearMoneda(c.total),
       window.formatearMoneda(c.pagado), window.formatearMoneda(c.saldo),
       c.estado, window.formatearFecha(c.fechaTicket)
     ];
@@ -4934,7 +4934,7 @@ function construirFilasCSVEstadoCuentaCxP(grupo) {
     'Ticket': c.ticket,
     'Material': c.material,
     'Kg': c.kg,
-    'Precio Efectivo': Number(c.precioEfectivo).toFixed(2),
+    'Precio Efectivo': window.redondearPrecio(c.precioEfectivo),
     'Total': Number(c.total).toFixed(2),
     'Pagado': Number(c.pagado).toFixed(2),
     'Saldo': Number(c.saldo).toFixed(2),

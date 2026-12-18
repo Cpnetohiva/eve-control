@@ -143,6 +143,7 @@ function validarRecibo(datos) {
     if (!(Number(p.cantidad) > 0)) errores[clave('cantidad')] = 'La cantidad debe ser mayor a 0';
     if (!cot().UNIDADES_COTIZACION.includes(texto(p.unidad))) errores[clave('unidad')] = 'Elige la unidad';
     if (!(Number(p.precioUnitario) > 0)) errores[clave('precioUnitario')] = 'El precio debe ser mayor a 0';
+    else if (window.precioExcedeDecimales(p.precioUnitario)) errores[clave('precioUnitario')] = window.MENSAJE_PRECIO_DECIMALES;
   });
   if (d.tipo === TIPO_ANTICIPO && partidasCapturadas(d).length > MAX_PARTIDAS) errores.partidas = `El resumen admite hasta ${MAX_PARTIDAS} partidas`;
   // El saldo pendiente no puede salir negativo: el dinero recibido no debe pasar del total de la operación descrita.

@@ -65,7 +65,7 @@ function construirModelo(orden, emisor) {
     fecha: o.fecha ? window.formatearFecha(o.fecha) : '',
     proveedor: { nombre: texto(proveedor.nombre), telefono: texto(proveedor.telefono), email: texto(proveedor.email), domicilio: texto(proveedor.domicilio) },
     partidas: partidas.map((p, i) => [
-      String(i + 1), formatearCantidad(p.cantidad), texto(p.unidad), descripcionDe(p), window.formatearMoneda(p.precioUnitario),
+      String(i + 1), formatearCantidad(p.cantidad), texto(p.unidad), descripcionDe(p), window.formatearMonedaPrecio(p.precioUnitario),
       `${Number(p.descuentoPct) || 0}%`, window.formatearMoneda(p.importe !== undefined ? p.importe : cot().calcularImportePartida(p))
     ]),
     filasTotales,

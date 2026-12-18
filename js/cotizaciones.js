@@ -196,6 +196,7 @@ function validarCotizacion(datos) {
     if (!(Number(p.cantidad) > 0)) errores[clave('cantidad')] = 'La cantidad debe ser mayor a 0';
     if (!UNIDADES_COTIZACION.includes(texto(p.unidad))) errores[clave('unidad')] = 'Elige la unidad';
     if (!(Number(p.precioUnitario) > 0)) errores[clave('precioUnitario')] = 'El precio debe ser mayor a 0';
+    else if (window.precioExcedeDecimales(p.precioUnitario)) errores[clave('precioUnitario')] = window.MENSAJE_PRECIO_DECIMALES;
     const descuento = descuentoDe(p);
     if (!Number.isFinite(descuento) || descuento < 0 || descuento > 100) errores[clave('descuentoPct')] = 'El descuento debe estar entre 0 y 100';
   });

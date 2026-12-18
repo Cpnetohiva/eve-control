@@ -376,7 +376,7 @@ function tablaTicketsRecibo(recibo, datos) {
           && (!m.material || String(c.material || '').toUpperCase() === String(m.material).toUpperCase()));
         const material = m.material || (cuenta && cuenta.material) || '';
         const precioNum = Number(m.precioKg !== undefined ? m.precioKg : (cuenta && cuenta.precioEfectivo));
-        const detalle = material ? ` (${material}${Number.isFinite(precioNum) && precioNum > 0 ? ` a ${precioNum.toFixed(2)}` : ''})` : '';
+        const detalle = material ? ` (${material}${Number.isFinite(precioNum) && precioNum > 0 ? ` a ${window.formatearPrecio(precioNum)}` : ''})` : '';
         const nombre = m.tipo === 'reversion-aplicacion' ? 'Reversión de aplicación ticket' : 'Ajuste ticket';
         ajustes.push({
           tipo: m.tipo, ticket, material, precio: Number.isFinite(precioNum) ? precioNum : null, montoC, fecha: normalizarFecha(m.fecha),
@@ -619,11 +619,13 @@ function lineasRecuadroEstadoCuenta(estado, formatoMoneda, formatoKg, formatoFec
   const moneda = formatoMoneda || ((v) => `${Number(v).toFixed(2)}`);
   const kg = formatoKg || ((v) => `${Number(v).toLocaleString('es-MX')} kg`);
   const fecha = formatoFecha || ((f) => f);
+  // Precio por kg con hasta 4 decimales (los importes siguen con formatoMoneda a 2 decimales).
+  const precio = (v) => (formatoMoneda && typeof window !== 'undefined' && typeof window.formatearMonedaPrecio === 'function' ? window.formatearMonedaPrecio(v) : moneda(v));
   const r = estado.recuadro || recuadroEstadoCuenta(estado);
   const lineas = [{ tipo: 'titulo', izquierda: 'ENTREGASTE', derecha: '' }];
   r.entregas.forEach((e) => lineas.push({
     tipo: 'entrega',
-    izquierda: e.saldoAnterior ? 'Saldo anterior' : `${kg(e.kg)} ${e.material} a ${moneda(e.precio)}`,
+    izquierda: e.saldoAnterior ? 'Saldo anterior' : `${kg(e.kg)} ${e.material} a ${precio(e.precio)}`,
     derecha: moneda(e.importe)
   }));
   lineas.push({ tipo: 'total', izquierda: `Total entregado (${kg(r.totalEntregado.kg)})`, derecha: moneda(r.totalEntregado.importe) });

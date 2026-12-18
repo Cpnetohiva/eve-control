@@ -38,7 +38,7 @@ const ventas = [
 const copia = JSON.stringify(ventas);
 const cxcLimpio = extraer(srcCxc, 'construirDocsCxCDesdeVenta');
 const ctx = {
-  window: { puedeEscribir: () => true, formatearFecha: (f) => f, formatearMoneda: fmt, formatearKg: (c, m) => Number(c).toLocaleString('es-MX') + ' KG' },
+  window: { puedeEscribir: () => true, formatearFecha: (f) => f, formatearMoneda: fmt, formatearMonedaPrecio: fmt, formatearKg: (c, m) => Number(c).toLocaleString('es-MX') + ' KG' },
   document: { createElement: (t) => new El(t), getElementById: () => tbody },
   abrirModalEdicion() {}, confirmarEliminar() {}
 };

@@ -190,6 +190,45 @@ window.redondearCentavos = function (valor) {
   return redondeado === 0 ? 0 : redondeado;
 };
 
+// ── Precio por kg (hasta 4 decimales) e importes (siempre 2 decimales) ──────────────────────────────────────────────────────
+// Regla de negocio: el PRECIO UNITARIO admite hasta 4 decimales (ej. 14.4588); los IMPORTES (kg × precio, subtotales, totales,
+// cobros, pagos, saldos) se quedan a centavos. El total de una venta es la suma de los importes de cada partida ya redondeados.
+window.DECIMALES_PRECIO = 4;
+window.MENSAJE_PRECIO_DECIMALES = 'El precio por kg admite máximo 4 decimales';
+const escalarPrecio = (n) => Number((n * 10000).toPrecision(15));
+window.redondearPrecio = function (valor) {
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return 0;
+  const redondeado = Math.round(escalarPrecio(n)) / 10000;
+  return redondeado === 0 ? 0 : redondeado;
+};
+window.redondearImporte = function (valor) {
+  return window.redondearCentavos(valor);
+};
+window.calcularImporte = function (kg, precio) {
+  const k = Number(kg);
+  const p = Number(precio);
+  return window.redondearCentavos((Number.isFinite(k) ? k : 0) * (Number.isFinite(p) ? p : 0));
+};
+// true si el precio trae más de 4 decimales (ej. '14.45881'). Valores no numéricos no cuentan aquí (los rechaza otra validación).
+window.precioExcedeDecimales = function (valor) {
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return false;
+  const escalado = escalarPrecio(n);
+  return Math.abs(escalado - Math.round(escalado)) > 1e-6;
+};
+// Precio con mínimo 2 y máximo 4 decimales, separador de miles es-MX: 14.5 → '14.50', 14.4588 → '14.4588', 14.4500 → '14.45'.
+window.formatearPrecio = function (valor) {
+  const n = Number(valor);
+  return (Number.isFinite(n) ? n : 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: window.DECIMALES_PRECIO });
+};
+// Igual que formatearPrecio pero con signo de pesos, para los lugares que antes mostraban el precio con formatearMoneda.
+window.formatearMonedaPrecio = function (valor) {
+  const n = Number(valor);
+  const v = Number.isFinite(n) ? n : 0;
+  return (v < 0 ? '-$' : '$') + window.formatearPrecio(Math.abs(v));
+};
+
 // Criterio único de saldo de CxP: menos de un centavo se considera liquidado (residuos de decimales). Solo decide si el saldo
 // cuenta como pendiente; no cambia cómo se suman los saldos ni los datos guardados. El 1e-9 absorbe el error de punto flotante
 // en 0.01. Vive aquí (y no en cxp.js) para que Pagos y CxP lo usen sin depender del orden de carga.

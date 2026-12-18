@@ -112,7 +112,7 @@ function procesarFilaPagos(fila) {
         Proveedor: cxp.proveedor,
         Material: cxp.material,
         Kg: cxp.kg,
-        'Precio/Kg': cxp.kg > 0 ? Math.round((cxp.total / cxp.kg) * 100) / 100 : ''
+        'Precio/Kg': cxp.kg > 0 ? window.redondearPrecio(cxp.total / cxp.kg) : ''
       }
     : fila;
   try {
@@ -745,7 +745,7 @@ function procesarFilaPrecioGeneral(fila) {
   // se rechaza con un motivo que lo dice; con la misma fecha y otro precio, construirNuevoPrecio la bloquea por duplicada.
   const yaExiste = (window.EVE.precios || []).find((p) => window.normalizarMaterial(p.material) === material && p.fechaInicio === datos.fechaInicio);
   if (yaExiste && Number(yaExiste.precio) === Number(datos.precio)) {
-    return { valido: false, motivo: `Ya existe ${material} a ${window.formatearMoneda(yaExiste.precio)} desde ${window.formatearFecha(datos.fechaInicio)}: no se vuelve a crear (fila ya importada)`, registro: null, original: fila };
+    return { valido: false, motivo: `Ya existe ${material} a ${window.formatearMonedaPrecio(yaExiste.precio)} desde ${window.formatearFecha(datos.fechaInicio)}: no se vuelve a crear (fila ya importada)`, registro: null, original: fila };
   }
   try {
     const { cierre, cierres, nuevo } = window.EVE_PRECIOS.construirNuevoPrecio(datos, window.EVE.precios);

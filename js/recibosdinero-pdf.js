@@ -70,7 +70,7 @@ function construirModelo(recibo, emisor) {
     pedidoReferencia: texto(r.pedidoReferencia),
     // Resumen de la operación: solo en Anticipo y solo si se capturó. Saldo pendiente = total de la operación − importe recibido.
     resumen: partidas.length === 0 ? null : {
-      filas: partidas.map((p) => [texto(p.descripcion), formatearCantidad(p.cantidad), texto(p.unidad), window.formatearMoneda(p.precioUnitario), window.formatearMoneda(p.importe)]),
+      filas: partidas.map((p) => [texto(p.descripcion), formatearCantidad(p.cantidad), texto(p.unidad), window.formatearMonedaPrecio(p.precioUnitario), window.formatearMoneda(p.importe)]),
       totales: [
         ['Total de la operación', formatoImporte(r.resumen.totalOperacion, moneda)],
         ['Importe recibido', formatoImporte(r.resumen.importeRecibido, moneda)],

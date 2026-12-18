@@ -148,7 +148,7 @@ function construirModelo(cotizacion, emisor) {
     sustituye: folioQueSustituye(c),
     cliente: { razonSocial: texto(cliente.razonSocial), contacto: texto(cliente.contacto), telefono: texto(cliente.telefono), direccion: texto(cliente.direccion) },
     partidas: partidas.map((p) => [
-      formatearCantidad(p.cantidad), texto(p.unidad), descripcionDe(p), window.formatearMoneda(p.precioUnitario),
+      formatearCantidad(p.cantidad), texto(p.unidad), descripcionDe(p), window.formatearMonedaPrecio(p.precioUnitario),
       `${Number(p.descuentoPct) || 0}%`, window.formatearMoneda(p.importe !== undefined ? p.importe : cotizaciones().calcularImportePartida(p))
     ]),
     filasTotales,

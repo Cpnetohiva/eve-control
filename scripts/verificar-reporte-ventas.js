@@ -52,6 +52,7 @@ const ctx = {
     jspdf: { jsPDF: JsPDF },
     formatearFecha: (f) => f.split('-').reverse().join('/'),
     formatearMoneda: (n) => Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }),
+    formatearMonedaPrecio: (n) => '$' + Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 4 }),
     formatearKg: (v, m) => `${fmtNum(v)} ${PZ.includes(m) ? 'PZ' : 'KG'}`,
     obtenerFechaMexico: () => '2026-10-20'
   }

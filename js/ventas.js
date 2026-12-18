@@ -69,14 +69,14 @@ function agregarProductoDesdeVenta(nombre, banderas, confirmaParecido) {
   });
 }
 
+// Importe de la partida a centavos (precio con hasta 4 decimales). Lo usan el total en vivo y el guardado: lo que se ve es lo que se guarda.
 function calcularSubtotal(cantidad, precioUnitario) {
-  const c = Number(cantidad);
-  const p = Number(precioUnitario);
-  return (Number.isFinite(c) ? c : 0) * (Number.isFinite(p) ? p : 0);
+  return window.calcularImporte(cantidad, precioUnitario);
 }
 
+// Total = suma de los importes de cada partida (ya a centavos), redondeada a centavos.
 function calcularTotalVenta(lineas) {
-  return (lineas || []).reduce((suma, l) => suma + (Number(l.totalLinea) || 0), 0);
+  return window.redondearImporte((lineas || []).reduce((suma, l) => suma + (Number(l.totalLinea) || 0), 0));
 }
 
 // Toda línea nueva se guarda sin IVA (ivaTrasladado 0, sin retención, totalLinea = subtotal). La única excepción es una
@@ -102,6 +102,9 @@ function construirLineasDesdeFormulario(lineasFormulario) {
     if (!Number.isFinite(precioUnitario) || precioUnitario < 0) {
       throw new Error(`Precio inválido para ${material}`);
     }
+    if (window.precioExcedeDecimales(precioUnitario)) {
+      throw new Error(`${window.MENSAJE_PRECIO_DECIMALES} (${material}: ${l.precioUnitario})`);
+    }
     const unidad = unidadParaProducto(material);
     const subtotal = calcularSubtotal(cantidad, precioUnitario);
     let ivaTrasladado = 0;
@@ -112,8 +115,8 @@ function construirLineasDesdeFormulario(lineasFormulario) {
       retencionIVA = !!l.retencionIVA;
       ivaRetenido = Number(l.ivaRetenido) || 0;
     }
-    const totalLinea = subtotal + ivaTrasladado - ivaRetenido;
-    return { material, cantidad, unidad, precioUnitario, subtotal, ivaTrasladado, retencionIVA, ivaRetenido, totalLinea };
+    const totalLinea = window.redondearImporte(subtotal + ivaTrasladado - ivaRetenido);
+    return { material, cantidad, unidad, precioUnitario: window.redondearPrecio(precioUnitario), subtotal, ivaTrasladado, retencionIVA, ivaRetenido, totalLinea };
   });
 }
 
@@ -628,7 +631,8 @@ function crearFilaLinea(puedeVerPrecios, onCambio, obtenerFechaActual, precarga)
   inputPrecio.type = 'number';
   inputPrecio.className = 'vl-precio';
   inputPrecio.placeholder = 'Precio';
-  inputPrecio.step = '0.01';
+  inputPrecio.step = '0.0001';
+  inputPrecio.min = '0';
   inputPrecio.required = true;
   if (precarga && precarga.precioUnitario !== undefined) inputPrecio.value = precarga.precioUnitario;
   if (!puedeVerPrecios) {
@@ -676,12 +680,12 @@ function crearFilaLinea(puedeVerPrecios, onCambio, obtenerFechaActual, precarga)
     if (!puedeVerPrecios) {
       const fecha = (obtenerFechaActual && obtenerFechaActual()) || window.obtenerFechaMexico();
       const precioInfo = window.obtenerPrecioVigente(inputMaterial.value, fecha);
-      inputPrecio.value = precioInfo ? precioInfo.precio : 0;
+      inputPrecio.value = precioInfo ? window.redondearPrecio(precioInfo.precio) : 0;
     }
     const subtotal = calcularSubtotal(inputCantidad.value, inputPrecio.value);
     spanSubtotal.textContent = window.formatearMoneda(subtotal);
 
-    if (conservaIva) spanTotalLinea.textContent = window.formatearMoneda(subtotal + ivaTrasladado - ivaRetenido);
+    if (conservaIva) spanTotalLinea.textContent = window.formatearMoneda(window.redondearImporte(subtotal + ivaTrasladado - ivaRetenido));
     onCambio();
   }
 
@@ -712,7 +716,7 @@ function crearGestorLineas(puedeVerPrecios, obtenerFechaActual, onCambioTotal) {
     const lineas = leerLineasDesdeContenedor(contenedor).map((l) => {
       const subtotal = calcularSubtotal(l.cantidad, l.precioUnitario);
       const iva = l.ivaConservado ? (Number(l.ivaTrasladado) || 0) - (Number(l.ivaRetenido) || 0) : 0;
-      return { totalLinea: subtotal + iva };
+      return { totalLinea: window.redondearImporte(subtotal + iva) };
     });
     onCambioTotal(calcularTotalVenta(lineas));
   }
@@ -1207,7 +1211,7 @@ function construirFilasTabla(venta) {
     const valores = [
       primera ? venta.folio : '', primera ? venta.cliente : '', primera ? window.formatearFecha(venta.fecha) : '',
       c.material, c.cantidad === '' ? '' : window.formatearKg(c.cantidad, c.material),
-      c.precioUnitario === '' ? '' : window.formatearMoneda(c.precioUnitario),
+      c.precioUnitario === '' ? '' : window.formatearMonedaPrecio(c.precioUnitario),
       lineasCxC.length > 0 ? window.formatearMoneda(window.subtotalLineaVenta(venta.lineas[indice], venta, indice)) : `${window.formatearMoneda(c.total)} (sin líneas, totalVenta)`
     ];
     construirCeldasFila(valores).forEach((celda) => fila.appendChild(celda));
